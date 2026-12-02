@@ -262,3 +262,22 @@ public struct MPDSubsystem: RawRepresentable, Sendable, Hashable, CustomStringCo
 	/// The mount list changed.
 	public static let mount = MPDSubsystem(rawValue: "mount")
 }
+
+/// An optional protocol behavior negotiated with `protocol` (MPD 0.24 or later).
+public struct MPDProtocolFeature: RawRepresentable, Sendable, Hashable, CustomStringConvertible {
+	/// The feature name as the server spells it.
+	public let rawValue: String
+
+	/// Creates a feature from its protocol name.
+	public init(rawValue: String) {
+		self.rawValue = rawValue
+	}
+
+	/// The feature name.
+	public var description: String {
+		rawValue
+	}
+
+	/// Leaves stored playlists out of `lsinfo` listings of the root directory.
+	public static let hidePlaylistsInRoot = MPDProtocolFeature(rawValue: "hide_playlists_in_root")
+}

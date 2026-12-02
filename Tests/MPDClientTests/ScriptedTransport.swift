@@ -11,6 +11,9 @@ final class ScriptedTransport: MPDTransport {
 
 		/// The text the server replies with, possibly split into chunks.
 		var reply: [String]
+
+		/// Whether the server closes the connection after replying.
+		var closesConnection = false
 	}
 
 	/// Mutable state shared between the client and the test.
@@ -65,6 +68,10 @@ final class ScriptedTransport: MPDTransport {
 			state.script.removeFirst()
 			for chunk in step.reply {
 				Self.deliver(Data(chunk.utf8), to: &state)
+			}
+			if step.closesConnection {
+				state.isClosed = true
+				state.waiter.take()?.resume(returning: Data())
 			}
 		}
 	}

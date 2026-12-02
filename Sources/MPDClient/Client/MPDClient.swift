@@ -3,9 +3,14 @@ import Foundation
 /// A high-level MPD client that connects on demand and reconnects after failures.
 ///
 /// Commands share one connection. When the connection fails, the failing call
-/// throws and the next call opens a new connection; commands are never retried
-/// automatically, so a command with side effects runs at most once.
-/// Change notifications use a separate connection, see `events(for:)`.
+/// throws and the next call opens a new connection. A command is sent again only
+/// when the server closed an idle connection without reading it, so a command with
+/// side effects runs at most once.
+///
+/// Settings that the server keeps per connection (partition, tag types and protocol
+/// features) are remembered and applied again to every new connection.
+/// Change notifications and channel messages use separate connections, see
+/// `events(for:)` and `messages(on:)`.
 public actor MPDClient {
 	/// How the client reaches and authenticates with the server.
 	public struct Configuration: Sendable, Hashable {
@@ -26,28 +31,57 @@ public actor MPDClient {
 		/// The partition to use after connecting, or `nil` for the server's default partition.
 		public var partition: String?
 
+		/// The tags the server includes in song responses, or `nil` for every tag.
+		///
+		/// Requesting only the tags an app shows makes large listings smaller and faster.
+		public var tagTypes: Set<MPDTag>?
+
+		/// The protocol features to enable after connecting (MPD 0.24 or later), or `nil` for the server defaults.
+		public var protocolFeatures: Set<MPDProtocolFeature>?
+
 		/// Creates a configuration.
 		public init(
 			endpoint: MPDEndpoint,
 			password: String? = nil,
 			connectionTimeout: Duration = .seconds(10),
 			binaryChunkSize: Int? = 1 << 20,
-			partition: String? = nil
+			partition: String? = nil,
+			tagTypes: Set<MPDTag>? = nil,
+			protocolFeatures: Set<MPDProtocolFeature>? = nil
 		) {
 			self.endpoint = endpoint
 			self.password = password
 			self.connectionTimeout = connectionTimeout
 			self.binaryChunkSize = binaryChunkSize
 			self.partition = partition
+			self.tagTypes = tagTypes
+			self.protocolFeatures = protocolFeatures
 		}
+	}
+
+	/// Per-connection server settings applied to every new connection.
+	struct Session: Sendable, Hashable {
+		/// The partition to select, or `nil` for the default partition.
+		var partition: String?
+
+		/// The tags to request, or `nil` for every tag.
+		var tagTypes: Set<MPDTag>?
+
+		/// The protocol features to enable, or `nil` for the server defaults.
+		var protocolFeatures: Set<MPDProtocolFeature>?
 	}
 
 	/// The configuration used for every connection this client opens.
 	public nonisolated let configuration: Configuration
 
-	/// The partition every new connection switches to; starts as `configuration.partition`
-	/// and follows `switchPartition(to:)`.
-	public internal(set) var partition: String?
+	/// The per-connection settings applied to every new connection; starts from the
+	/// configuration and follows `switchPartition(to:)`, `setTagTypes(_:)` and `setProtocolFeatures(_:)`.
+	var session: Session
+
+	/// The partition every new connection switches to, or `nil` for the default partition.
+	public var partition: String? {
+		session.partition
+	}
 
 	/// The open command connection, if any.
 	private var connection: MPDConnection?
@@ -69,7 +103,11 @@ public actor MPDClient {
 	init(configuration: Configuration, makeTransport: @escaping @Sendable (Configuration) async throws -> any MPDTransport) {
 		self.configuration = configuration
 		self.makeTransport = makeTransport
-		partition = configuration.partition
+		session = Session(
+			partition: configuration.partition,
+			tagTypes: configuration.tagTypes,
+			protocolFeatures: configuration.protocolFeatures
+		)
 	}
 
 	/// Creates a client for a TCP server.
@@ -88,10 +126,10 @@ public actor MPDClient {
 			return try await pendingConnection.value
 		}
 		let configuration = configuration
-		let partition = partition
+		let session = session
 		let makeTransport = makeTransport
 		let task = Task {
-			try await Self.open(configuration, partition: partition, makeTransport: makeTransport)
+			try await Self.open(configuration, session: session, makeTransport: makeTransport)
 		}
 		pendingConnection = task
 		defer {
@@ -118,27 +156,19 @@ public actor MPDClient {
 	}
 
 	/// Sends one command on the shared connection.
+	///
+	/// When the server has closed the connection for inactivity (its `connection_timeout`,
+	/// 60 seconds by default) before reading the command, the command is sent once more
+	/// on a new connection. Commands the server may have run are never repeated.
 	@discardableResult
 	public func execute(_ command: MPDCommand) async throws -> MPDResponse {
-		let connection = try await connect()
-		do {
-			return try await connection.execute(command)
-		} catch {
-			await discardIfClosed(connection)
-			throw error
-		}
+		try await withReconnection { try await $0.execute(command) }
 	}
 
-	/// Sends commands as one command list on the shared connection.
+	/// Sends commands as one command list on the shared connection, reconnecting like `execute(_:)`.
 	@discardableResult
 	public func executeList(_ commands: [MPDCommand]) async throws -> [MPDResponse] {
-		let connection = try await connect()
-		do {
-			return try await connection.executeList(commands)
-		} catch {
-			await discardIfClosed(connection)
-			throw error
-		}
+		try await withReconnection { try await $0.executeList(commands) }
 	}
 
 	/// Streams the subsystems that change on the server, using a dedicated connection.
@@ -198,7 +228,7 @@ public actor MPDClient {
 		return AsyncThrowingStream { continuation in
 			let task = Task {
 				do {
-					let connection = try await Self.open(configuration, partition: self.partition, makeTransport: makeTransport)
+					let connection = try await Self.open(configuration, session: self.session, makeTransport: makeTransport)
 					do {
 						try await body(connection, continuation)
 					} catch {
@@ -217,6 +247,27 @@ public actor MPDClient {
 		}
 	}
 
+	/// Runs an exchange on the shared connection, once more on a new connection if the server
+	/// closed the old one without reading the request.
+	private func withReconnection<Result: Sendable>(_ exchange: (MPDConnection) async throws -> Result) async throws -> Result {
+		let connection = try await connect()
+		do {
+			return try await exchange(connection)
+		} catch {
+			await discardIfClosed(connection)
+			guard case MPDError.connectionClosed = error, await connection.closedByServerBeforeReply else {
+				throw error
+			}
+		}
+		let replacement = try await connect()
+		do {
+			return try await exchange(replacement)
+		} catch {
+			await discardIfClosed(replacement)
+			throw error
+		}
+	}
+
 	/// Forgets a connection that a failed command closed, so the next call reconnects.
 	private func discardIfClosed(_ failed: MPDConnection) async {
 		if connection === failed, await failed.isClosed {
@@ -224,11 +275,45 @@ public actor MPDClient {
 		}
 	}
 
-	/// Opens and prepares a connection: authenticates, applies the binary chunk size and selects the partition.
+	/// Sends commands in command lists of at most about 1 MiB each, below MPD's default
+	/// `max_command_list_size` of 2 MiB. Lists after a failing one are not sent.
+	func executeBatched(_ commands: [MPDCommand]) async throws {
+		let limit = 1 << 20
+		var batch: [MPDCommand] = []
+		var size = 0
+		for command in commands {
+			let length = try command.encoded().utf8.count
+			if !batch.isEmpty, size + length > limit {
+				try await executeList(batch)
+				batch.removeAll(keepingCapacity: true)
+				size = 0
+			}
+			batch.append(command)
+			size += length
+		}
+		if !batch.isEmpty {
+			try await executeList(batch)
+		}
+	}
+
+	/// Throws `MPDError.unsupportedByServer` when the server is older than `minimum`, connecting if needed.
+	func require(_ minimum: MPDVersion, for command: String) async throws {
+		let version = try await serverVersion
+		guard version >= minimum else {
+			throw MPDError.unsupportedByServer(command: command, minimumVersion: minimum, serverVersion: version)
+		}
+	}
+
+	/// Whether the server's protocol version is at least `version`, connecting if needed.
+	public func supports(_ version: MPDVersion) async throws -> Bool {
+		try await serverVersion >= version
+	}
+
+	/// Opens and prepares a connection: authenticates, applies the binary chunk size and the session settings.
 	@concurrent
 	private static func open(
 		_ configuration: Configuration,
-		partition: String?,
+		session: Session,
 		makeTransport: @Sendable (Configuration) async throws -> any MPDTransport
 	) async throws -> MPDConnection {
 		let connection = try await MPDConnection.open(transport: makeTransport(configuration))
@@ -239,13 +324,31 @@ public actor MPDClient {
 			if let size = configuration.binaryChunkSize, connection.serverVersion >= MPDVersion(0, 22, 4) {
 				_ = try await connection.execute(MPDCommand("binarylimit", String(max(size, 64))))
 			}
-			if let partition {
+			if let partition = session.partition {
 				_ = try await connection.execute(MPDCommand("partition", partition))
+			}
+			if let tagTypes = session.tagTypes {
+				_ = try await connection.executeList(Self.tagTypeCommands(tagTypes))
+			}
+			if let features = session.protocolFeatures, connection.serverVersion >= MPDVersion(0, 24) {
+				_ = try await connection.executeList(Self.protocolFeatureCommands(features))
 			}
 			return connection
 		} catch {
 			await connection.close()
 			throw error
 		}
+	}
+
+	/// The commands that restrict song responses to `tags`.
+	static func tagTypeCommands(_ tags: Set<MPDTag>) -> [MPDCommand] {
+		let names = tags.map(\.rawValue).sorted()
+		return [MPDCommand("tagtypes", "clear")] + (names.isEmpty ? [] : [MPDCommand("tagtypes", arguments: ["enable"] + names)])
+	}
+
+	/// The commands that enable exactly `features`.
+	static func protocolFeatureCommands(_ features: Set<MPDProtocolFeature>) -> [MPDCommand] {
+		let names = features.map(\.rawValue).sorted()
+		return [MPDCommand("protocol", "clear")] + (names.isEmpty ? [] : [MPDCommand("protocol", arguments: ["enable"] + names)])
 	}
 }

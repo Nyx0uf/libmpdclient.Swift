@@ -1,0 +1,167 @@
+import Foundation
+@testable import MPDClient
+import Testing
+
+/// Tests for the queue, database, playlist and connection commands added for protocol completeness.
+struct ExtendedCommandTests {
+	/// Creates a client whose single connection greets with `greeting` and follows `script` after `binarylimit`.
+	private func client(_ script: [ScriptedTransport.Step], greeting: String = "OK MPD 0.24.0\n") -> (MPDClient, ScriptedTransport) {
+		let transport = ScriptedTransport(greeting: greeting, script: [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] + script)
+		return (MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in transport }, transport)
+	}
+
+	/// Commands newer than the server fail locally, without being sent.
+	@Test func rejectsCommandsNewerThanServer() async throws {
+		let (client, transport) = client([], greeting: "OK MPD 0.22.0\n")
+		await #expect(throws: MPDError.unsupportedByServer(
+			command: "playlistlength",
+			minimumVersion: MPDVersion(0, 24),
+			serverVersion: MPDVersion(0, 22)
+		)) {
+			try await client.playlistLength("Mix")
+		}
+		await #expect(throws: MPDError.self) {
+			try await client.add("a.flac", at: .afterCurrent(0))
+		}
+		// MPD 0.22.0 predates `binarylimit`, so nothing at all reaches the server.
+		#expect(transport.sent.isEmpty)
+	}
+
+	/// Songs added together keep their order, whatever the position.
+	@Test func addsBatchesInOrder() async throws {
+		let (client, _) = client([
+			.init(
+				request: "command_list_ok_begin\nadd \"a\" \"+0\"\nadd \"b\" \"+1\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nOK\n"]
+			),
+			.init(
+				request: "command_list_ok_begin\nadd \"a\" \"-0\"\nadd \"b\" \"-0\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nOK\n"]
+			),
+			.init(request: "command_list_ok_begin\nadd \"a\" \"3\"\nadd \"b\" \"4\"\ncommand_list_end\n", reply: ["list_OK\nlist_OK\nOK\n"])
+		])
+		try await client.add(["a", "b"], at: .afterCurrent(0))
+		try await client.add(["a", "b"], at: .beforeCurrent(0))
+		try await client.add(["a", "b"], at: 3)
+	}
+
+	/// Large batches are split so each command list stays below about 1 MiB.
+	@Test func splitsLargeBatches() async throws {
+		let long = String(repeating: "x", count: 400_000)
+		let line = "add \"\(long)\"\n"
+		let (client, transport) = client([
+			.init(request: "command_list_ok_begin\n" + line + line + "command_list_end\n", reply: ["list_OK\nlist_OK\nOK\n"]),
+			.init(request: line, reply: ["OK\n"])
+		])
+		try await client.executeBatched(Array(repeating: MPDCommand("add", long), count: 3))
+		#expect(transport.sent.count == 3)
+	}
+
+	/// The queue is fetched in pages until a short page arrives.
+	@Test func pagesTheQueue() async throws {
+		let (client, _) = client([
+			.init(request: "playlistinfo \"0:2000\"\n", reply: ["file: a.flac\nPos: 0\nId: 1\nOK\n"])
+		])
+		#expect(try await client.queue().map(\.queueID) == [1])
+	}
+
+	/// Tag types configured on the client are applied to every new connection.
+	@Test func appliesTagTypesOnConnect() async throws {
+		let transport = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(
+				request: "command_list_ok_begin\ntagtypes \"clear\"\ntagtypes \"enable\" \"Artist\" \"Title\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nOK\n"]
+			),
+			.init(
+				request: "command_list_ok_begin\nprotocol \"clear\"\nprotocol \"enable\" \"hide_playlists_in_root\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nOK\n"]
+			),
+			.init(request: "tagtypes \"all\"\n", reply: ["OK\n"])
+		])
+		let configuration = MPDClient.Configuration(
+			endpoint: .host("test"),
+			tagTypes: [.title, .artist],
+			protocolFeatures: [.hidePlaylistsInRoot]
+		)
+		let client = MPDClient(configuration: configuration) { _ in transport }
+		try await client.setTagTypes(nil)
+		#expect(await client.session.tagTypes == nil)
+	}
+
+	/// Playlist loading, saving and range commands use the documented argument order.
+	@Test func sendsPlaylistCommands() async throws {
+		let (client, _) = client([
+			.init(request: "load \"Mix\" \"0:\" \"+0\"\n", reply: ["OK\n"]),
+			.init(request: "load \"Mix\" \"2:5\"\n", reply: ["OK\n"]),
+			.init(request: "save \"Mix\" \"append\"\n", reply: ["OK\n"]),
+			.init(request: "playlistadd \"Mix\" \"a.flac\" \"0\"\n", reply: ["OK\n"]),
+			.init(request: "playlistmove \"Mix\" \"1:3\" \"0\"\n", reply: ["OK\n"]),
+			.init(request: "playlistlength \"Mix\"\n", reply: ["songs: 3\nplaytime: 600\nOK\n"]),
+			.init(request: "listplaylist \"Mix\"\n", reply: ["file: a.flac\nfile: b.flac\nOK\n"])
+		])
+		try await client.loadPlaylist("Mix", at: .afterCurrent(0))
+		try await client.loadPlaylist("Mix", range: 2..<5)
+		try await client.saveQueue(as: "Mix", mode: .append)
+		try await client.addToPlaylist("Mix", uri: "a.flac", at: 0)
+		try await client.moveInPlaylist("Mix", positions: 1..<3, to: 0)
+		let length = try await client.playlistLength("Mix")
+		#expect(length.songs == 3 && length.duration == 600)
+		#expect(try await client.playlistURIs("Mix") == ["a.flac", "b.flac"])
+	}
+
+	/// Queue queries and edits use the documented argument order.
+	@Test func sendsQueueCommands() async throws {
+		let (client, _) = client([
+			.init(request: "playlistsearch \"(Artist contains \\\"x\\\")\" \"window\" \"0:5\"\n", reply: ["file: a.flac\nOK\n"]),
+			.init(request: "plchangesposid \"7\"\n", reply: ["cpos: 0\nId: 4\ncpos: 1\nId: 9\nOK\n"]),
+			.init(request: "prio \"255\" \"0:2\" \"5:6\"\n", reply: ["OK\n"]),
+			.init(request: "rangeid \"4\" \"10:\"\n", reply: ["OK\n"]),
+			.init(request: "rangeid \"4\" \":\"\n", reply: ["OK\n"]),
+			.init(request: "seekid \"4\" \"1.5\"\n", reply: ["OK\n"]),
+			.init(request: "mixrampdelay \"nan\"\n", reply: ["OK\n"])
+		])
+		#expect(try await client.queueSearch(.tag(.artist, .contains, "x"), window: 0..<5).count == 1)
+		#expect(try await client.queuePositionChanges(since: 7) == [MPDQueueChange(position: 0, id: 4), MPDQueueChange(position: 1, id: 9)])
+		try await client.setPriority(999, positions: [0..<2, 5..<6])
+		try await client.setPlaybackRange(id: 4, start: 10, end: nil)
+		try await client.setPlaybackRange(id: 4, start: nil, end: nil)
+		try await client.seek(id: 4, to: 1.5)
+		try await client.setMixRampDelay(nil)
+	}
+
+	/// Database queries with groups and positions use the documented argument order.
+	@Test func sendsDatabaseCommands() async throws {
+		let (client, _) = client([
+			.init(
+				request: "list \"Album\" \"group\" \"AlbumArtist\"\n",
+				reply: ["AlbumArtist: A\nAlbum: One\nAlbum: Two\nAlbumArtist: B\nAlbum: Three\nOK\n"]
+			),
+			.init(request: "count \"group\" \"Genre\"\n", reply: ["Genre: Jazz\nsongs: 2\nplaytime: 300\nGenre: Rock\nsongs: 1\nplaytime: 200\nOK\n"]),
+			.init(request: "findadd \"(Album == \\\"One\\\")\" \"position\" \"+0\"\n", reply: ["OK\n"]),
+			.init(request: "listfiles \"\"\n", reply: ["directory: album\nLast-Modified: 2024-01-01T00:00:00Z\nfile: cover.jpg\nsize: 1234\nOK\n"])
+		])
+		let albums = try await client.list(.album, groupedBy: [.albumArtist])
+		#expect(albums == [
+			MPDTagGroup(group: [.albumArtist: "A"], values: ["One", "Two"]),
+			MPDTagGroup(group: [.albumArtist: "B"], values: ["Three"])
+		])
+		let genres = try await client.count(groupedBy: .genre)
+		#expect(genres == [MPDCountGroup(value: "Jazz", songs: 2, duration: 300), MPDCountGroup(value: "Rock", songs: 1, duration: 200)])
+		try await client.findAdd(.tag(.album, .equal, "One"), at: .afterCurrent(0))
+		let files = try await client.listFiles()
+		#expect(files.map(\.id) == ["directory:album", "file:cover.jpg"])
+		#expect(files[1].size == 1234)
+	}
+
+	/// Decoder plugins collect their suffixes and MIME types.
+	@Test func parsesDecoders() async throws {
+		let (client, _) = client([
+			.init(request: "decoders\n", reply: ["plugin: flac\nsuffix: flac\nmime_type: audio/flac\nplugin: pcm\nOK\n"])
+		])
+		#expect(try await client.decoders() == [
+			MPDDecoderPlugin(name: "flac", suffixes: ["flac"], mimeTypes: ["audio/flac"]),
+			MPDDecoderPlugin(name: "pcm")
+		])
+	}
+}

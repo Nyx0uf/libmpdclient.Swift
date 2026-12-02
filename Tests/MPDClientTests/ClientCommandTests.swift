@@ -1,12 +1,17 @@
 import Foundation
 @testable import MPDClient
+import Synchronization
 import Testing
 
 /// Tests that `MPDClient` sends the expected commands, against a scripted server.
 struct ClientCommandTests {
 	/// Creates a client whose single connection follows `script`.
-	private func client(_ script: [ScriptedTransport.Step], partition: String? = nil) -> (MPDClient, ScriptedTransport) {
-		let transport = ScriptedTransport(script: [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] + script)
+	private func client(
+		_ script: [ScriptedTransport.Step],
+		partition: String? = nil,
+		greeting: String = "OK MPD 0.24.0\n"
+	) -> (MPDClient, ScriptedTransport) {
+		let transport = ScriptedTransport(greeting: greeting, script: [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] + script)
 		let configuration = MPDClient.Configuration(endpoint: .host("test"), partition: partition)
 		return (MPDClient(configuration: configuration) { _ in transport }, transport)
 	}
@@ -111,5 +116,63 @@ struct ClientCommandTests {
 		try await client.sendMessage("hi there", to: "chat")
 		#expect(try await client.channels() == ["chat"])
 		#expect(try await client.fingerprint(for: "a.flac") == "AQAAE0mUaEkSRZEGAA")
+	}
+
+	/// A command the server never read, because it closed an idle connection, is sent again on a new connection.
+	@Test func resendsAfterIdleTimeout() async throws {
+		let transports = TransportQueue([
+			ScriptedTransport(script: [
+				.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+				.init(request: "next\n", reply: [], closesConnection: true)
+			]),
+			ScriptedTransport(script: [
+				.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+				.init(request: "next\n", reply: ["OK\n"])
+			])
+		])
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in try transports.next() }
+		try await client.next()
+		#expect(transports.remaining == 0)
+	}
+
+	/// A command whose reply had started is not repeated, since the server may have run it.
+	@Test func doesNotResendAfterPartialReply() async throws {
+		let transports = TransportQueue([
+			ScriptedTransport(script: [
+				.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+				.init(request: "status\n", reply: ["state: play\n"], closesConnection: true)
+			])
+		])
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in try transports.next() }
+		await #expect(throws: MPDError.connectionClosed) {
+			try await client.status()
+		}
+	}
+}
+
+/// Hands out scripted transports in order, one per new connection.
+final class TransportQueue: Sendable {
+	/// The transports not handed out yet.
+	private let transports: Mutex<[ScriptedTransport]>
+
+	/// Creates a queue of transports.
+	init(_ transports: [ScriptedTransport]) {
+		self.transports = Mutex(transports)
+	}
+
+	/// The number of transports not handed out yet.
+	var remaining: Int {
+		transports.withLock { $0.count }
+	}
+
+	/// Returns the next transport, failing like a refused connection when none is left.
+	func next() throws -> ScriptedTransport {
+		try transports.withLock { transports in
+			guard !transports.isEmpty else {
+				throw MPDError.connectionFailed("No more scripted connections")
+			}
+
+			return transports.removeFirst()
+		}
 	}
 }

@@ -119,10 +119,13 @@ public enum MPDError: Error, Sendable, Hashable {
 	/// A command or argument could not be encoded.
 	case invalidArgument(String)
 
+	/// The server's protocol version is older than the first version that supports a command or option.
+	case unsupportedByServer(command: String, minimumVersion: MPDVersion, serverVersion: MPDVersion)
+
 	/// Whether the error leaves the connection unusable, so the client must reconnect.
 	public var isConnectionLevel: Bool {
 		switch self {
-			case .server, .invalidArgument:
+			case .server, .invalidArgument, .unsupportedByServer:
 				false
 
 			case .connectionClosed, .connectionFailed, .timedOut, .invalidGreeting, .malformedResponse:
@@ -131,6 +134,7 @@ public enum MPDError: Error, Sendable, Hashable {
 	}
 }
 
+/// User-facing descriptions of client errors.
 extension MPDError: LocalizedError {
 	/// A short description suitable for presenting to the user.
 	public var errorDescription: String? {
@@ -155,6 +159,9 @@ extension MPDError: LocalizedError {
 
 			case let .invalidArgument(detail):
 				detail
+
+			case let .unsupportedByServer(command, minimumVersion, serverVersion):
+				"The music server (MPD \(serverVersion)) does not support \(command); MPD \(minimumVersion) or later is required."
 		}
 	}
 }

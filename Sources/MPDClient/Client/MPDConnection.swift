@@ -25,6 +25,16 @@ public actor MPDConnection {
 	/// Whether the connection has been closed and can no longer be used.
 	public private(set) var isClosed = false
 
+	/// Whether the server closed the connection before sending any byte of the reply to the last request.
+	///
+	/// MPD closes idle client connections after its `connection_timeout`, without reading
+	/// pending input. When this is `true`, the server did not run the last request,
+	/// so it is safe to send it again on a new connection.
+	private(set) var closedByServerBeforeReply = false
+
+	/// Bytes of the current exchange's reply received so far.
+	private var replyByteCount = 0
+
 	/// Creates a connection after the greeting has been read.
 	private init(transport: any MPDTransport, parser: MPDResponseParser, serverVersion: MPDVersion) {
 		self.transport = transport
@@ -158,9 +168,13 @@ public actor MPDConnection {
 			}
 			let chunk = try await transport.receive()
 			guard !chunk.isEmpty else {
+				if !isClosed, replyByteCount == 0, !parser.hasBufferedBytes {
+					closedByServerBeforeReply = true
+				}
 				throw MPDError.connectionClosed
 			}
 
+			replyByteCount += chunk.count
 			parser.append(chunk)
 		}
 	}
@@ -179,6 +193,7 @@ public actor MPDConnection {
 		}
 
 		try Task.checkCancellation()
+		replyByteCount = 0
 		do {
 			return try await body()
 		} catch {
@@ -214,6 +229,7 @@ public actor MPDConnection {
 	}
 }
 
+/// Sequential asynchronous helpers.
 extension Array {
 	/// Maps the elements in order with an asynchronous transform.
 	func asyncMap<T>(_ transform: (Element) async throws -> T) async rethrows -> [T] {
