@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.1 (2026-12-02)
+
 - Licensed under the BSD 3-Clause license (`BSD-3-Clause`), like libmpdclient.
 - Network transport over `NWConnection` for TCP, Unix socket and Bonjour endpoints.
 - Incremental protocol parser with command lists, `ACK` errors and binary payloads.
