@@ -23,22 +23,31 @@ public actor MPDClient {
 		/// Larger chunks fetch cover art in fewer round trips. Requires MPD 0.22.4 or later.
 		public var binaryChunkSize: Int?
 
+		/// The partition to use after connecting, or `nil` for the server's default partition.
+		public var partition: String?
+
 		/// Creates a configuration.
 		public init(
 			endpoint: MPDEndpoint,
 			password: String? = nil,
 			connectionTimeout: Duration = .seconds(10),
-			binaryChunkSize: Int? = 1 << 20
+			binaryChunkSize: Int? = 1 << 20,
+			partition: String? = nil
 		) {
 			self.endpoint = endpoint
 			self.password = password
 			self.connectionTimeout = connectionTimeout
 			self.binaryChunkSize = binaryChunkSize
+			self.partition = partition
 		}
 	}
 
 	/// The configuration used for every connection this client opens.
 	public nonisolated let configuration: Configuration
+
+	/// The partition every new connection switches to; starts as `configuration.partition`
+	/// and follows `switchPartition(to:)`.
+	public internal(set) var partition: String?
 
 	/// The open command connection, if any.
 	private var connection: MPDConnection?
@@ -46,9 +55,21 @@ public actor MPDClient {
 	/// The connection attempt in progress, shared by concurrent callers.
 	private var pendingConnection: Task<MPDConnection, any Error>?
 
+	/// Opens the byte stream for a new connection.
+	private nonisolated let makeTransport: @Sendable (Configuration) async throws -> any MPDTransport
+
 	/// Creates a client; no connection is opened until the first command.
 	public init(configuration: Configuration) {
+		self.init(configuration: configuration) { configuration in
+			try await NetworkTransport.connect(to: configuration.endpoint, timeout: configuration.connectionTimeout)
+		}
+	}
+
+	/// Creates a client whose connections use transports from `makeTransport`, such as a scripted server in tests.
+	init(configuration: Configuration, makeTransport: @escaping @Sendable (Configuration) async throws -> any MPDTransport) {
 		self.configuration = configuration
+		self.makeTransport = makeTransport
+		partition = configuration.partition
 	}
 
 	/// Creates a client for a TCP server.
@@ -67,8 +88,10 @@ public actor MPDClient {
 			return try await pendingConnection.value
 		}
 		let configuration = configuration
+		let partition = partition
+		let makeTransport = makeTransport
 		let task = Task {
-			try await Self.open(configuration)
+			try await Self.open(configuration, partition: partition, makeTransport: makeTransport)
 		}
 		pendingConnection = task
 		defer {
@@ -125,14 +148,17 @@ public actor MPDClient {
 	/// whether and when to start a new stream. Cancelling the consuming task, or
 	/// dropping the stream, closes the connection.
 	///
+	/// The stream watches the partition that is current when it starts.
+	///
 	/// - Parameter subsystems: The subsystems to watch, or an empty set for all.
 	public nonisolated func events(for subsystems: Set<MPDSubsystem> = []) -> AsyncThrowingStream<Set<MPDSubsystem>, any Error> {
 		let configuration = configuration
+		let makeTransport = makeTransport
 		let command = MPDCommand("idle", arguments: subsystems.map(\.rawValue).sorted())
 		return AsyncThrowingStream { continuation in
 			let task = Task {
 				do {
-					let connection = try await Self.open(configuration)
+					let connection = try await Self.open(configuration, partition: self.partition, makeTransport: makeTransport)
 					do {
 						while !Task.isCancelled {
 							let response = try await connection.execute(command)
@@ -164,16 +190,23 @@ public actor MPDClient {
 		}
 	}
 
-	/// Opens and prepares a connection: authenticates and applies the binary chunk size.
+	/// Opens and prepares a connection: authenticates, applies the binary chunk size and selects the partition.
 	@concurrent
-	private static func open(_ configuration: Configuration) async throws -> MPDConnection {
-		let connection = try await MPDConnection.connect(to: configuration.endpoint, timeout: configuration.connectionTimeout)
+	private static func open(
+		_ configuration: Configuration,
+		partition: String?,
+		makeTransport: @Sendable (Configuration) async throws -> any MPDTransport
+	) async throws -> MPDConnection {
+		let connection = try await MPDConnection.open(transport: makeTransport(configuration))
 		do {
 			if let password = configuration.password, !password.isEmpty {
 				_ = try await connection.execute(MPDCommand("password", password))
 			}
 			if let size = configuration.binaryChunkSize, connection.serverVersion >= MPDVersion(0, 22, 4) {
 				_ = try await connection.execute(MPDCommand("binarylimit", String(max(size, 64))))
+			}
+			if let partition {
+				_ = try await connection.execute(MPDCommand("partition", partition))
 			}
 			return connection
 		} catch {

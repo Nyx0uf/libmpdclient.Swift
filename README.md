@@ -32,6 +32,12 @@ for try await changed in client.events() {
 }
 ```
 
+Partitions are per connection on the server. `MPDClient` remembers the one chosen with `Configuration.partition` or
+`switchPartition(to:)` and selects it again after reconnecting; restart `events(for:)` after switching.
+
+Stickers need a `sticker_file` in the server configuration (and an MPD built with SQLite). Mounting needs the `simple`
+database plugin with a `cache_directory`, and a network storage URI such as `nfs://` or `smb://`.
+
 Any command not wrapped yet is available through `execute(_:)` and `executeList(_:)`:
 
 ```swift

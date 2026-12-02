@@ -56,4 +56,60 @@ struct LiveServerTests {
 		}
 		await client.disconnect()
 	}
+
+	/// Partitions can be created, selected, kept across reconnections and deleted.
+	@Test func managesPartitions() async throws {
+		let name = "mpdclient-test-\(UInt32.random(in: 0...UInt32.max))"
+		try await client.createPartition(name)
+		#expect(try await client.partitions().contains(name))
+		try await client.switchPartition(to: name)
+		#expect(try await client.status().partition == name)
+		await client.disconnect()
+		#expect(try await client.status().partition == name)
+		try await client.switchPartition(to: "default")
+		try await client.deletePartition(name)
+		#expect(try await !client.partitions().contains(name))
+		await client.disconnect()
+	}
+
+	/// The root mount is always listed.
+	@Test func listsMounts() async throws {
+		let mounts = try await client.mounts()
+		#expect(mounts.contains { $0.path.isEmpty })
+		await client.disconnect()
+	}
+
+	/// Stickers on a song can be set, counted, listed, found and deleted.
+	///
+	/// Needs `MPD_TEST_STICKER_URI`, a song in the database of a server with a `sticker_file`.
+	@Test(.enabled(if: ProcessInfo.processInfo.environment["MPD_TEST_STICKER_URI"] != nil))
+	func managesStickers() async throws {
+		let uri = try #require(ProcessInfo.processInfo.environment["MPD_TEST_STICKER_URI"])
+		try await client.deleteSticker(uri: uri)
+		#expect(try await client.sticker("rating", uri: uri) == nil)
+		try await client.setSticker("rating", to: "3", uri: uri)
+		try await client.incrementSticker("rating", by: 2, uri: uri)
+		try await client.setSticker("note", to: "a=b", uri: uri)
+		#expect(try await client.stickers(uri: uri) == ["rating": "5", "note": "a=b"])
+		let matches = try await client.findStickers("rating", matching: (.greaterThanInteger, "4"))
+		#expect(matches == [MPDStickerMatch(uri: uri, value: "5")])
+		#expect(try await client.stickerNames().contains("rating"))
+		try await client.deleteSticker(uri: uri)
+		#expect(try await client.stickers(uri: uri).isEmpty)
+		await client.disconnect()
+	}
+
+	/// A local directory can be mounted and unmounted.
+	///
+	/// Needs `MPD_TEST_MOUNT_URI`, a network storage URI such as `nfs://server/music` that the server can reach,
+	/// and a server using the `simple` database with a `cache_directory`.
+	@Test(.enabled(if: ProcessInfo.processInfo.environment["MPD_TEST_MOUNT_URI"] != nil))
+	func mountsStorage() async throws {
+		let uri = try #require(ProcessInfo.processInfo.environment["MPD_TEST_MOUNT_URI"])
+		try await client.mount(uri, at: "mpdclient-test")
+		#expect(try await client.mounts().contains { $0.path == "mpdclient-test" })
+		try await client.unmount("mpdclient-test")
+		#expect(try await !client.mounts().contains { $0.path == "mpdclient-test" })
+		await client.disconnect()
+	}
 }

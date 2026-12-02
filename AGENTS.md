@@ -15,8 +15,8 @@ A library-only Swift package that implements the MPD client protocol for macOS a
 ## Checks
 
 - `make check` runs SwiftFormat in lint mode and strict SwiftLint; `make format` applies formatting. In the maintainer's shell, call `/usr/bin/make` and `/bin/rm`, since `make` and `rm` are shadowed.
-- `swift test` runs the unit tests, which use `ScriptedTransport` as a fake server.
-- Live tests run only when `MPD_TEST_HOST` (and optionally `MPD_TEST_PORT`) are set. A local `mpd` is at `/Users/benjamin/tools/bin/mpd`; run it with a throwaway config (null audio output, temporary music and state paths, a non-default port) and stop it afterwards.
+- `swift test` runs the unit tests, which use `ScriptedTransport` as a fake server. `ClientCommandTests` drives `MPDClient` through its internal `makeTransport` initializer to check the exact commands it sends.
+- Live tests run only when `MPD_TEST_HOST` (and optionally `MPD_TEST_PORT`) are set. A local `mpd` is at `/Users/benjamin/tools/bin/mpd`; run it with a throwaway config (null audio output, temporary music and state paths, a non-default port) and stop it afterwards. That build has no SQLite, so it cannot run sticker tests (`MPD_TEST_STICKER_URI`), and its storage plugins (local, nfs) cannot mount a local path, so mount tests (`MPD_TEST_MOUNT_URI`) need a reachable NFS export.
 - Build every platform: `xcodebuild -scheme libmpdclient.Swift -destination 'generic/platform=macOS' build`, then the same for `generic/platform=iOS` and `generic/platform=iOS Simulator`.
 - Add user-visible changes under `## Unreleased` in `CHANGELOG.md`.
 
