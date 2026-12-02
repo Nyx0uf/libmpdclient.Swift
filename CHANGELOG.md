@@ -10,3 +10,5 @@
 - Stickers on songs, playlists and tag values: get, list, set, increment, delete, find with comparisons, sort and window, plus sticker names and types.
 - Partitions: list, create, delete, switch and move outputs. `MPDClient.Configuration.partition` and `switchPartition(to:)` keep the partition across reconnections and apply it to new event streams.
 - Mounts: list, mount, unmount, and storages found by neighbor plugins.
+- Client-to-client messages: `messages(on:)` streams messages on a dedicated subscribed connection; `sendMessage(_:to:)` and `channels()`.
+- Chromaprint fingerprints with `fingerprint(for:)`.

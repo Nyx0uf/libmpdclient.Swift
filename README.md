@@ -38,6 +38,18 @@ Partitions are per connection on the server. `MPDClient` remembers the one chose
 Stickers need a `sticker_file` in the server configuration (and an MPD built with SQLite). Mounting needs the `simple`
 database plugin with a `cache_directory`, and a network storage URI such as `nfs://` or `smb://`.
 
+Subscriptions to message channels also belong to a connection, so `messages(on:)` opens its own subscribed
+connection, like `events(for:)`:
+
+```swift
+for try await message in client.messages(on: ["now-playing"]) {
+	print(message.channel, message.text)
+}
+try await client.sendMessage("hello", to: "now-playing")
+```
+
+`fingerprint(for:)` needs an MPD built with Chromaprint.
+
 Any command not wrapped yet is available through `execute(_:)` and `executeList(_:)`:
 
 ```swift

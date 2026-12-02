@@ -152,21 +152,55 @@ public actor MPDClient {
 	///
 	/// - Parameter subsystems: The subsystems to watch, or an empty set for all.
 	public nonisolated func events(for subsystems: Set<MPDSubsystem> = []) -> AsyncThrowingStream<Set<MPDSubsystem>, any Error> {
+		let command = MPDCommand("idle", arguments: subsystems.map(\.rawValue).sorted())
+		return dedicatedConnectionStream { connection, continuation in
+			while !Task.isCancelled {
+				let response = try await connection.execute(command)
+				let changed = Set(response.values(for: "changed").map(MPDSubsystem.init(rawValue:)))
+				if !changed.isEmpty {
+					continuation.yield(changed)
+				}
+			}
+		}
+	}
+
+	/// Streams the messages that other clients send to channels, using a dedicated connection.
+	///
+	/// Subscriptions belong to a connection, so this stream subscribes its own
+	/// connection to `channels` and reads messages whenever `idle` reports them.
+	/// Like `events(for:)`, it finishes with an error when the connection fails,
+	/// and cancelling the consuming task or dropping the stream closes the connection.
+	///
+	/// - Parameter channels: The channels to subscribe to. Names may contain letters,
+	///   digits, `_`, `-`, `:` and `.`.
+	public nonisolated func messages(on channels: Set<String>) -> AsyncThrowingStream<MPDMessage, any Error> {
+		let subscriptions = channels.sorted().map { MPDCommand("subscribe", $0) }
+		return dedicatedConnectionStream { connection, continuation in
+			_ = try await connection.executeList(subscriptions)
+			while !Task.isCancelled {
+				let response = try await connection.execute(MPDCommand("readmessages"))
+				for message in MPDMessage.list(from: response) {
+					continuation.yield(message)
+				}
+				_ = try await connection.execute(MPDCommand("idle", "message"))
+			}
+		}
+	}
+
+	/// Runs `body` on a new connection in the current partition and exposes what it yields as a stream.
+	///
+	/// The connection closes when `body` returns or throws, or when the stream is dropped.
+	private nonisolated func dedicatedConnectionStream<Element: Sendable>(
+		_ body: @escaping @Sendable (MPDConnection, AsyncThrowingStream<Element, any Error>.Continuation) async throws -> Void
+	) -> AsyncThrowingStream<Element, any Error> {
 		let configuration = configuration
 		let makeTransport = makeTransport
-		let command = MPDCommand("idle", arguments: subsystems.map(\.rawValue).sorted())
 		return AsyncThrowingStream { continuation in
 			let task = Task {
 				do {
 					let connection = try await Self.open(configuration, partition: self.partition, makeTransport: makeTransport)
 					do {
-						while !Task.isCancelled {
-							let response = try await connection.execute(command)
-							let changed = Set(response.values(for: "changed").map(MPDSubsystem.init(rawValue:)))
-							if !changed.isEmpty {
-								continuation.yield(changed)
-							}
-						}
+						try await body(connection, continuation)
 					} catch {
 						await connection.close()
 						throw error

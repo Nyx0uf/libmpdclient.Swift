@@ -112,4 +112,35 @@ struct LiveServerTests {
 		#expect(try await !client.mounts().contains { $0.path == "mpdclient-test" })
 		await client.disconnect()
 	}
+
+	/// A message sent to a channel reaches the subscribed stream.
+	@Test func deliversMessages() async throws {
+		let channel = "mpdclient-test-\(UInt32.random(in: 0...UInt32.max))"
+		let messages = client.messages(on: [channel])
+		let reader = Task { () -> MPDMessage? in
+			for try await message in messages {
+				return message
+			}
+			return nil
+		}
+		// Wait until the stream's connection has subscribed before sending.
+		var attempts = 0
+		while try await !client.channels().contains(channel), attempts < 50 {
+			attempts += 1
+			try await Task.sleep(for: .milliseconds(20))
+		}
+		try await client.sendMessage("hello", to: channel)
+		#expect(try await reader.value == MPDMessage(channel: channel, text: "hello"))
+		await client.disconnect()
+	}
+
+	/// A song's Chromaprint fingerprint can be read.
+	///
+	/// Needs `MPD_TEST_FINGERPRINT_URI`, a song in the database of a server built with Chromaprint.
+	@Test(.enabled(if: ProcessInfo.processInfo.environment["MPD_TEST_FINGERPRINT_URI"] != nil))
+	func readsFingerprint() async throws {
+		let uri = try #require(ProcessInfo.processInfo.environment["MPD_TEST_FINGERPRINT_URI"])
+		#expect(try await !client.fingerprint(for: uri).isEmpty)
+		await client.disconnect()
+	}
 }

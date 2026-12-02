@@ -72,4 +72,44 @@ struct ClientCommandTests {
 		#expect(try await client.mounts().map(\.path) == ["", "nas"])
 		try await client.unmount("nas")
 	}
+
+	/// The message stream subscribes its own connection, drains pending messages, then waits for more.
+	@Test func streamsMessages() async throws {
+		let transport = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(
+				request: "command_list_ok_begin\nsubscribe \"alerts\"\nsubscribe \"chat\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nOK\n"]
+			),
+			.init(request: "readmessages\n", reply: ["channel: chat\nmessage: hello\nOK\n"]),
+			.init(request: "idle \"message\"\n", reply: ["changed: message\nOK\n"]),
+			.init(request: "readmessages\n", reply: ["channel: alerts\nmessage: a: b\nchannel: chat\nmessage: bye\nOK\n"]),
+			.init(request: "idle \"message\"\n", reply: [])
+		])
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in transport }
+		var received: [MPDMessage] = []
+		for try await message in client.messages(on: ["chat", "alerts"]) {
+			received.append(message)
+			if received.count == 3 {
+				break
+			}
+		}
+		#expect(received == [
+			MPDMessage(channel: "chat", text: "hello"),
+			MPDMessage(channel: "alerts", text: "a: b"),
+			MPDMessage(channel: "chat", text: "bye")
+		])
+	}
+
+	/// Sending a message and fetching a fingerprint use the documented argument order and keys.
+	@Test func sendsMessageAndReadsFingerprint() async throws {
+		let (client, _) = client([
+			.init(request: "sendmessage \"chat\" \"hi there\"\n", reply: ["OK\n"]),
+			.init(request: "channels\n", reply: ["channel: chat\nOK\n"]),
+			.init(request: "getfingerprint \"a.flac\"\n", reply: ["chromaprint: AQAAE0mUaEkSRZEGAA\nOK\n"])
+		])
+		try await client.sendMessage("hi there", to: "chat")
+		#expect(try await client.channels() == ["chat"])
+		#expect(try await client.fingerprint(for: "a.flac") == "AQAAE0mUaEkSRZEGAA")
+	}
 }
