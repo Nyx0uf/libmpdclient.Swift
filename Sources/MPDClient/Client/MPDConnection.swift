@@ -1,0 +1,227 @@
+import Foundation
+
+/// One open protocol session with an MPD server.
+///
+/// The server answers commands strictly in order, so the connection runs one
+/// command or command list at a time; concurrent callers wait their turn in FIFO order.
+/// A transport or protocol failure closes the connection, while a server `ACK`
+/// leaves it usable.
+public actor MPDConnection {
+	/// The protocol version from the server greeting.
+	public nonisolated let serverVersion: MPDVersion
+
+	/// The byte stream to the server.
+	private let transport: any MPDTransport
+
+	/// Bytes received but not yet consumed.
+	private var parser: MPDResponseParser
+
+	/// Whether a command currently owns the connection.
+	private var isBusy = false
+
+	/// Callers waiting for the connection, resumed in arrival order.
+	private var waiters: [CheckedContinuation<Void, Never>] = []
+
+	/// Whether the connection has been closed and can no longer be used.
+	public private(set) var isClosed = false
+
+	/// Creates a connection after the greeting has been read.
+	private init(transport: any MPDTransport, parser: MPDResponseParser, serverVersion: MPDVersion) {
+		self.transport = transport
+		self.parser = parser
+		self.serverVersion = serverVersion
+	}
+
+	/// Connects to a server over the network and reads its greeting.
+	public static func connect(to endpoint: MPDEndpoint, timeout: Duration = .seconds(10)) async throws -> MPDConnection {
+		try await open(transport: NetworkTransport.connect(to: endpoint, timeout: timeout))
+	}
+
+	/// Reads the greeting from an already connected transport.
+	///
+	/// The transport is closed if the greeting is missing or invalid.
+	public static func open(transport: any MPDTransport) async throws -> MPDConnection {
+		var parser = MPDResponseParser()
+		do {
+			while true {
+				if let line = parser.nextLine() {
+					let prefix = "OK MPD "
+					guard line.hasPrefix(prefix), let version = MPDVersion(line.dropFirst(prefix.count)) else {
+						throw MPDError.invalidGreeting(line)
+					}
+
+					return MPDConnection(transport: transport, parser: parser, serverVersion: version)
+				}
+				let chunk = try await transport.receive()
+				guard !chunk.isEmpty else {
+					throw MPDError.connectionClosed
+				}
+
+				parser.append(chunk)
+			}
+		} catch {
+			transport.close()
+			throw error
+		}
+	}
+
+	/// Sends one command and returns its response.
+	///
+	/// - Throws: `MPDError.server` when the server rejects the command, another
+	///   `MPDError` when the connection fails, or `CancellationError`.
+	public func execute(_ command: MPDCommand) async throws -> MPDResponse {
+		let line = try command.encoded()
+		return try await exclusively {
+			try await transport.send(Data(line.utf8))
+			let (response, terminator) = try await readResponse()
+			guard terminator == .ok else {
+				throw MPDError.malformedResponse("Unexpected list_OK outside a command list")
+			}
+
+			return response
+		}
+	}
+
+	/// Sends commands as one command list and returns one response per command.
+	///
+	/// The server stops at the first failing command; its `ACK` reports that command's index.
+	public func executeList(_ commands: [MPDCommand]) async throws -> [MPDResponse] {
+		if commands.count < 2 {
+			return try await commands.asyncMap { try await execute($0) }
+		}
+		var text = "command_list_ok_begin\n"
+		for command in commands {
+			text += try command.encoded()
+		}
+		text += "command_list_end\n"
+		return try await exclusively {
+			try await transport.send(Data(text.utf8))
+			var responses: [MPDResponse] = []
+			responses.reserveCapacity(commands.count)
+			for _ in commands {
+				let (response, terminator) = try await readResponse()
+				guard terminator == .listOK else {
+					throw MPDError.malformedResponse("Command list ended after \(responses.count) of \(commands.count) responses")
+				}
+
+				responses.append(response)
+			}
+			let (trailing, terminator) = try await readResponse()
+			guard terminator == .ok, trailing.pairs.isEmpty else {
+				throw MPDError.malformedResponse("Command list is missing its final OK")
+			}
+
+			return responses
+		}
+	}
+
+	/// Closes the connection; commands in flight fail with `MPDError.connectionClosed`.
+	public func close() {
+		guard !isClosed else {
+			return
+		}
+
+		isClosed = true
+		transport.close()
+	}
+
+	/// How a successful response ended.
+	private enum Terminator {
+		/// A plain `OK`.
+		case ok
+
+		/// A `list_OK` inside a command list.
+		case listOK
+	}
+
+	/// Reads pairs and binary data until the response terminator.
+	private func readResponse() async throws -> (MPDResponse, Terminator) {
+		var response = MPDResponse()
+		while true {
+			while let event = try parser.next() {
+				switch event {
+					case let .pair(pair):
+						response.pairs.append(pair)
+
+					case let .binary(data):
+						response.binary = data
+
+					case .ok:
+						return (response, .ok)
+
+					case .listOK:
+						return (response, .listOK)
+
+					case let .ack(ack):
+						throw MPDError.server(ack)
+				}
+			}
+			let chunk = try await transport.receive()
+			guard !chunk.isEmpty else {
+				throw MPDError.connectionClosed
+			}
+
+			parser.append(chunk)
+		}
+	}
+
+	/// Runs a request/response exchange while holding the connection.
+	///
+	/// Any failure other than a server `ACK` closes the connection, because the
+	/// remaining bytes of a partial response would corrupt the next exchange.
+	private func exclusively<Result: Sendable>(_ body: () async throws -> Result) async throws -> Result {
+		await acquire()
+		defer {
+			release()
+		}
+		guard !isClosed else {
+			throw MPDError.connectionClosed
+		}
+
+		try Task.checkCancellation()
+		do {
+			return try await body()
+		} catch {
+			if case MPDError.server = error {
+				throw error
+			}
+			let wasClosed = isClosed
+			close()
+			if Task.isCancelled {
+				throw CancellationError()
+			}
+			throw wasClosed ? MPDError.connectionClosed : error
+		}
+	}
+
+	/// Waits until no other exchange owns the connection, then takes it.
+	private func acquire() async {
+		guard isBusy else {
+			isBusy = true
+			return
+		}
+
+		await withCheckedContinuation { waiters.append($0) }
+	}
+
+	/// Hands the connection to the next waiter, or marks it idle.
+	private func release() {
+		if waiters.isEmpty {
+			isBusy = false
+		} else {
+			waiters.removeFirst().resume()
+		}
+	}
+}
+
+extension Array {
+	/// Maps the elements in order with an asynchronous transform.
+	func asyncMap<T>(_ transform: (Element) async throws -> T) async rethrows -> [T] {
+		var results: [T] = []
+		results.reserveCapacity(count)
+		for element in self {
+			try await results.append(transform(element))
+		}
+		return results
+	}
+}

@@ -1,0 +1,204 @@
+import Foundation
+import Network
+import Synchronization
+
+/// A bidirectional byte stream that carries MPD protocol traffic.
+///
+/// `MPDConnection` uses one transport for its whole lifetime and never calls
+/// `send` or `receive` concurrently with itself.
+public protocol MPDTransport: Sendable {
+	/// Writes bytes to the server.
+	func send(_ data: Data) async throws
+
+	/// Returns the next chunk of received bytes; an empty chunk means the server closed the stream.
+	func receive() async throws -> Data
+
+	/// Closes the stream; pending and later calls fail or return an empty chunk.
+	func close()
+}
+
+/// Where an MPD server listens.
+public enum MPDEndpoint: Sendable, Hashable, CustomStringConvertible {
+	/// A host name or IP address and TCP port.
+	case host(String, port: UInt16 = 6600)
+
+	/// A local Unix domain socket path; useful on macOS only.
+	case unixSocket(path: String)
+
+	/// A Bonjour service, as found by browsing for `_mpd._tcp`.
+	case service(name: String, type: String = "_mpd._tcp", domain: String = "local.")
+
+	/// A readable form of the endpoint.
+	public var description: String {
+		switch self {
+			case let .host(host, port):
+				host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+
+			case let .unixSocket(path):
+				path
+
+			case let .service(name, type, domain):
+				"\(name).\(type).\(domain)"
+		}
+	}
+
+	/// The Network framework endpoint for this address.
+	func networkEndpoint() throws(MPDError) -> NWEndpoint {
+		switch self {
+			case let .host(host, port):
+				guard let port = NWEndpoint.Port(rawValue: port), port != .any else {
+					throw .invalidArgument("Invalid port \(port)")
+				}
+
+				return .hostPort(host: NWEndpoint.Host(host), port: port)
+
+			case let .unixSocket(path):
+				return .unix(path: path)
+
+			case let .service(name, type, domain):
+				return .service(name: name, type: type, domain: domain, interface: nil)
+		}
+	}
+}
+
+/// A TCP or Unix socket transport built on `NWConnection`.
+public final class NetworkTransport: MPDTransport {
+	/// The largest chunk requested from the connection in one receive.
+	private static let maximumChunkSize = 1 << 16
+
+	/// The underlying connection, cancelled by `close()`.
+	private let connection: NWConnection
+
+	/// The serial queue the connection delivers its callbacks on.
+	private let queue = DispatchQueue(label: "MPDClient.NetworkTransport")
+
+	/// Wraps a connection that has not been started.
+	private init(connection: NWConnection) {
+		self.connection = connection
+	}
+
+	/// Opens a connection and waits until it is ready.
+	///
+	/// - Parameters:
+	///   - endpoint: The server address.
+	///   - timeout: How long to wait for the connection before failing with `MPDError.timedOut`.
+	public static func connect(to endpoint: MPDEndpoint, timeout: Duration = .seconds(10)) async throws -> NetworkTransport {
+		let transport = try NetworkTransport(connection: NWConnection(to: endpoint.networkEndpoint(), using: .tcp))
+		try await transport.start(timeout: timeout)
+		return transport
+	}
+
+	/// Starts the connection and resumes once it is ready, failed or timed out.
+	private func start(timeout: Duration) async throws {
+		let pending = PendingContinuation()
+		/// Resumes the continuation once and stops reporting state changes.
+		let finish: @Sendable (Result<Void, MPDError>) -> Void = { [connection] result in
+			guard let continuation = pending.take() else {
+				return
+			}
+
+			connection.stateUpdateHandler = nil
+			if case .failure = result {
+				connection.cancel()
+			}
+			continuation.resume(with: result)
+		}
+		try await withTaskCancellationHandler {
+			try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+				pending.store(continuation)
+				if Task.isCancelled {
+					finish(.failure(.connectionClosed))
+					return
+				}
+				connection.stateUpdateHandler = { state in
+					switch state {
+						case .ready:
+							finish(.success(()))
+
+						case let .waiting(error), let .failed(error):
+							finish(.failure(.connectionFailed(error.localizedDescription)))
+
+						case .cancelled:
+							finish(.failure(.connectionClosed))
+
+						case .setup, .preparing:
+							break
+
+						@unknown default:
+							break
+					}
+				}
+				connection.start(queue: queue)
+				let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
+				queue.asyncAfter(deadline: .now() + seconds) {
+					finish(.failure(.timedOut))
+				}
+			}
+		} onCancel: {
+			finish(.failure(.connectionClosed))
+		}
+		try Task.checkCancellation()
+	}
+
+	/// Writes bytes and waits until the connection has processed them.
+	public func send(_ data: Data) async throws {
+		try await withTaskCancellationHandler {
+			try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+				connection.send(content: data, completion: .contentProcessed { error in
+					if let error {
+						continuation.resume(throwing: MPDError.connectionFailed(error.localizedDescription))
+					} else {
+						continuation.resume()
+					}
+				})
+			}
+		} onCancel: { [connection] in
+			connection.cancel()
+		}
+	}
+
+	/// Waits for the next chunk of bytes.
+	///
+	/// Cancelling the calling task closes the connection, since a partly read
+	/// response would leave the protocol out of step.
+	public func receive() async throws -> Data {
+		try await withTaskCancellationHandler {
+			try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
+				connection.receive(minimumIncompleteLength: 1, maximumLength: Self.maximumChunkSize) { [connection] data, _, isComplete, error in
+					if let data, !data.isEmpty {
+						continuation.resume(returning: data)
+					} else if isComplete || connection.state == .cancelled {
+						continuation.resume(returning: Data())
+					} else if let error {
+						continuation.resume(throwing: MPDError.connectionFailed(error.localizedDescription))
+					} else {
+						continuation.resume(returning: Data())
+					}
+				}
+			}
+		} onCancel: { [connection] in
+			connection.cancel()
+		}
+	}
+
+	/// Cancels the connection.
+	public func close() {
+		connection.cancel()
+	}
+}
+
+/// A continuation that the first of several racing callbacks resumes.
+private final class PendingContinuation: Sendable {
+	/// The continuation, cleared once taken.
+	private let continuation = Mutex<CheckedContinuation<Void, any Error>?>(nil)
+
+	/// Stores the continuation to resume.
+	func store(_ continuation: CheckedContinuation<Void, any Error>) {
+		self.continuation.withLock { $0 = continuation }
+	}
+
+	/// Removes and returns the continuation, or `nil` when it was already taken.
+	func take() -> CheckedContinuation<Void, any Error>? {
+		continuation.withLock { $0.take() }
+	}
+}
