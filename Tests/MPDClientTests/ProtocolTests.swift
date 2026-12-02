@@ -77,4 +77,18 @@ struct ProtocolTests {
 		#expect(MPDTag(rawValue: "MusicBrainz_TrackId") == .musicBrainzTrackID)
 		#expect(MPDTag(rawValue: "X-Custom").rawValue == "X-Custom")
 	}
+
+	/// The AudioFormat terms use `==` for an exact format and `=~` for a mask.
+	@Test func encodesAudioFormatFilters() {
+		#expect(MPDFilter.audioFormat("44100:16:2").expression == #"(AudioFormat == "44100:16:2")"#)
+		#expect(MPDFilter.audioFormatMatching("*:24:*").expression == #"(AudioFormat =~ "*:24:*")"#)
+	}
+
+	/// A filter needs the newest version among its terms and operators.
+	@Test func computesFilterMinimumVersion() {
+		#expect(MPDFilter.tag(.artist, .contains, "A").minimumVersion == MPDVersion(0, 21))
+		#expect(MPDFilter.not(.tag(.artist, .equalIgnoringCase, "a")).minimumVersion == MPDVersion(0, 24))
+		#expect(MPDFilter.and([.base("x"), .addedSince(Date())]).minimumVersion == MPDVersion(0, 24))
+		#expect(MPDFilter.and([]).minimumVersion == MPDVersion(0, 21))
+	}
 }

@@ -43,6 +43,8 @@ KEEP = re.compile(
     r"\b(error|fatal error|warning)\b\s*:|^\s*(ld|clang|swift-frontend|gmake|make|ninja): "
     r"|Undefined symbols?|CMake (Error|Warning)|FAILED|Failing tests:|\*\* \w[\w ]* \*\*"
     r"|Test (Case|Suite) .* (failed|passed)|Executed \d+ tests?|tests? passed|tests? failed"
+    # Swift Testing: failing tests and suites, recorded issues, and the final run summary.
+    r"|\b(Test|Suite) .* failed after\b|\brecorded an issue\b|\bTest run with \d+ tests?\b"
     r"|Build complete|Compiling .* failed|error\b.*\bnot found|The following tests FAILED"
 )
 # Source-snippet frames of Swift diagnostics, which repeat the error already printed with its location.

@@ -89,6 +89,9 @@ public actor MPDClient {
 	/// The connection attempt in progress, shared by concurrent callers.
 	private var pendingConnection: Task<MPDConnection, any Error>?
 
+	/// Incremented by `disconnect()`, so a connection attempt it abandoned neither stores its result nor clears a newer attempt.
+	private var connectionGeneration = 0
+
 	/// Opens the byte stream for a new connection.
 	private nonisolated let makeTransport: @Sendable (Configuration) async throws -> any MPDTransport
 
@@ -116,12 +119,19 @@ public actor MPDClient {
 	}
 
 	/// Returns the open connection, opening and authenticating one if needed.
+	///
+	/// - Throws: `MPDError.connectionClosed` when `disconnect()` runs while the connection is opening.
 	@discardableResult
 	public func connect() async throws -> MPDConnection {
-		if let connection, await !connection.isClosed {
-			return connection
+		while let current = connection {
+			if await !current.isClosed {
+				return current
+			}
+			// Another caller may have replaced the connection while this one checked it.
+			if connection === current {
+				connection = nil
+			}
 		}
-		connection = nil
 		if let pendingConnection {
 			return try await pendingConnection.value
 		}
@@ -132,20 +142,36 @@ public actor MPDClient {
 			try await Self.open(configuration, session: session, makeTransport: makeTransport)
 		}
 		pendingConnection = task
-		defer {
-			pendingConnection = nil
+		let generation = connectionGeneration
+		let opened: MPDConnection
+		do {
+			opened = try await task.value
+		} catch {
+			// After `disconnect()`, `pendingConnection` may already belong to a newer attempt.
+			if connectionGeneration == generation {
+				pendingConnection = nil
+			}
+			throw error
 		}
-		let opened = try await task.value
+		guard connectionGeneration == generation else {
+			// `disconnect()` ran while the connection was opening; it must not come back.
+			await opened.close()
+			throw MPDError.connectionClosed
+		}
+
+		pendingConnection = nil
 		connection = opened
 		return opened
 	}
 
-	/// Closes the command connection. The next command reconnects.
+	/// Closes the command connection and abandons any connection being opened. The next command reconnects.
 	public func disconnect() async {
+		connectionGeneration += 1
 		pendingConnection?.cancel()
 		pendingConnection = nil
-		await connection?.close()
+		let closing = connection
 		connection = nil
+		await closing?.close()
 	}
 
 	/// The protocol version of the server, connecting if needed.

@@ -23,8 +23,11 @@ public indirect enum MPDFilter: Sendable, Hashable {
 	/// Matches songs added to the database after the given date (MPD 0.24 or later).
 	case addedSince(Date)
 
-	/// Compares the audio format, such as `44100:16:2`, where `*` matches any field.
-	case audioFormat(Comparison, String)
+	/// Matches the audio format exactly, such as `44100:16:2`.
+	case audioFormat(String)
+
+	/// Matches the audio format against a mask, such as `44100:*:2`, where `*` matches any value of that field.
+	case audioFormatMatching(String)
 
 	/// Negates a filter.
 	case not(MPDFilter)
@@ -60,6 +63,17 @@ public indirect enum MPDFilter: Sendable, Hashable {
 
 		/// Case-insensitive prefix match (MPD 0.24 or later).
 		case startsWithIgnoringCase = "starts_with_ci"
+
+		/// The oldest MPD version that understands this operator.
+		public var minimumVersion: MPDVersion {
+			switch self {
+				case .equal, .notEqual, .contains, .matchesRegex, .doesNotMatchRegex:
+					MPDVersion(0, 21)
+
+				case .startsWith, .equalIgnoringCase, .containsIgnoringCase, .startsWithIgnoringCase:
+					MPDVersion(0, 24)
+			}
+		}
 	}
 
 	/// The filter expression before it is quoted as a command argument.
@@ -83,8 +97,11 @@ public indirect enum MPDFilter: Sendable, Hashable {
 			case let .addedSince(date):
 				return "(added-since \(MPDCommand.quote(Self.timestamp(date))))"
 
-			case let .audioFormat(comparison, value):
-				return "(AudioFormat \(comparison.rawValue) \(MPDCommand.quote(value)))"
+			case let .audioFormat(value):
+				return "(AudioFormat == \(MPDCommand.quote(value)))"
+
+			case let .audioFormatMatching(mask):
+				return "(AudioFormat =~ \(MPDCommand.quote(mask)))"
 
 			case let .not(filter):
 				return "(!\(filter.expression))"
@@ -95,6 +112,27 @@ public indirect enum MPDFilter: Sendable, Hashable {
 				}
 
 				return "(" + filters.map(\.expression).joined(separator: " AND ") + ")"
+		}
+	}
+
+	/// The oldest MPD version that understands this expression: 0.21, or 0.24 for `added-since`,
+	/// `starts_with` and the case-insensitive comparisons.
+	public var minimumVersion: MPDVersion {
+		switch self {
+			case let .tag(_, comparison, _), let .anyTag(comparison, _):
+				return comparison.minimumVersion
+
+			case .addedSince:
+				return MPDVersion(0, 24)
+
+			case .file, .base, .modifiedSince, .audioFormat, .audioFormatMatching:
+				return MPDVersion(0, 21)
+
+			case let .not(filter):
+				return filter.minimumVersion
+
+			case let .and(filters):
+				return filters.map(\.minimumVersion).max() ?? MPDVersion(0, 21)
 		}
 	}
 

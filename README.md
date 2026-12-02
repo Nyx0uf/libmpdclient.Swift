@@ -126,3 +126,10 @@ In the iOS Simulator, prefix each variable with `TEST_RUNNER_` and run
 Releases use calendar versions, `YEAR.RELEASE` (tagged `YEAR.RELEASE.PATCH`), exposed as `LibMPDClientVersion`.
 `Scripts/release.sh` moves `## Unreleased` in the changelog to a dated heading, updates the constant, commits and
 tags locally; it never pushes. `--patch` releases a bug fix and `--dry-run` shows the next version.
+
+## License
+
+libmpdclient.Swift is available under the [BSD 3-Clause license](LICENSE) (SPDX: `BSD-3-Clause`), the same license
+as the C [libmpdclient](https://github.com/MusicPlayerDaemon/libmpdclient). You may use, modify and distribute it in
+open source or closed source apps; keep the copyright notice and license text with the source, reproduce them in the
+documentation of binary distributions, and don't use the authors' names to endorse your product without permission.

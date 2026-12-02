@@ -148,6 +148,127 @@ struct ClientCommandTests {
 			try await client.status()
 		}
 	}
+
+	/// A command is sent again when writing it finds the connection already closed by the server.
+	@Test func resendsWhenSendFindsConnectionClosed() async throws {
+		let first = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(request: "ping\n", reply: ["OK\n"])
+		])
+		let second = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(request: "next\n", reply: ["OK\n"])
+		])
+		let transports = TransportQueue([first, second])
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in try transports.next() }
+		try await client.ping()
+		// The server closes the idle connection; the client has not noticed yet.
+		first.close()
+		try await client.next()
+		#expect(transports.remaining == 0)
+		#expect(second.sent.last == "next\n")
+	}
+
+	/// `disconnect()` abandons a connection being opened: the attempt fails, its connection is closed,
+	/// and later callers share the next attempt instead of starting another one.
+	@Test func disconnectAbandonsOpeningConnection() async throws {
+		let first = ScriptedTransport()
+		let second = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(request: "ping\n", reply: ["OK\n"])
+		])
+		let transports = TransportQueue([first, second])
+		let firstGate = Gate()
+		let secondGate = Gate()
+		let calls = Mutex(0)
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in
+			let call = calls.withLock { count in
+				count += 1
+				return count
+			}
+			await (call == 1 ? firstGate : secondGate).wait()
+			return try transports.next()
+		}
+		let abandoned = Task {
+			try await client.connect()
+		}
+		while calls.withLock({ $0 }) < 1 {
+			await Task.yield()
+		}
+		await client.disconnect()
+		let current = Task {
+			try await client.connect()
+		}
+		while calls.withLock({ $0 }) < 2 {
+			await Task.yield()
+		}
+		firstGate.open()
+		await #expect(throws: (any Error).self) {
+			try await abandoned.value
+		}
+		#expect(first.isClosed)
+		let joining = Task {
+			try await client.connect()
+		}
+		try await Task.sleep(for: .milliseconds(20))
+		secondGate.open()
+		let opened = try await current.value
+		let joined = try await joining.value
+		#expect(opened === joined)
+		#expect(calls.withLock { $0 } == 2)
+		try await client.ping()
+		#expect(second.sent.last == "ping\n")
+	}
+
+	/// Filters that need a newer server fail before anything is sent.
+	@Test func rejectsFiltersTooNewForServer() async throws {
+		let (client, transport) = client([], greeting: "OK MPD 0.23.5\n")
+		await #expect(throws: MPDError.self) {
+			try await client.find(.tag(.artist, .startsWith, "A"))
+		}
+		await #expect(throws: MPDError.self) {
+			try await client.count(.and([.tag(.artist, .equal, "A"), .not(.addedSince(Date(timeIntervalSince1970: 0)))]))
+		}
+		await #expect(throws: MPDError.self) {
+			try await client.queueSearch(.anyTag(.containsIgnoringCase, "a"))
+		}
+		#expect(transport.sent == ["binarylimit \"1048576\"\n"])
+	}
+}
+
+/// A one-shot barrier: callers of `wait()` suspend until `open()` is called, ignoring cancellation.
+final class Gate: Sendable {
+	/// Whether the gate is open, and the callers waiting for it.
+	private let state = Mutex<(isOpen: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+
+	/// Suspends until the gate opens.
+	func wait() async {
+		await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+			let isOpen = state.withLock { state in
+				if !state.isOpen {
+					state.waiters.append(continuation)
+				}
+				return state.isOpen
+			}
+			if isOpen {
+				continuation.resume()
+			}
+		}
+	}
+
+	/// Opens the gate and resumes every waiting caller.
+	func open() {
+		let waiters = state.withLock { state in
+			state.isOpen = true
+			defer {
+				state.waiters.removeAll()
+			}
+			return state.waiters
+		}
+		for waiter in waiters {
+			waiter.resume()
+		}
+	}
 }
 
 /// Hands out scripted transports in order, one per new connection.

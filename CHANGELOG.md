@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Licensed under the BSD 3-Clause license (`BSD-3-Clause`), like libmpdclient.
 - Network transport over `NWConnection` for TCP, Unix socket and Bonjour endpoints.
 - Incremental protocol parser with command lists, `ACK` errors and binary payloads.
 - `MPDConnection` actor that serializes commands on one session.
@@ -12,7 +13,10 @@
 - Mounts: list, mount, unmount, and storages found by neighbor plugins.
 - Client-to-client messages: `messages(on:)` streams messages on a dedicated subscribed connection; `sendMessage(_:to:)` and `channels()`.
 - Chromaprint fingerprints with `fingerprint(for:)`.
-- After MPD closes an idle connection (`connection_timeout`), the next command is sent again on a new connection instead of failing.
+- After MPD closes an idle connection (`connection_timeout`), the next command is sent again on a new connection instead of failing, also when the close shows up as a reset or as a failed write.
+- TCP connections send keepalive probes, so a server lost after a network change fails pending commands and event streams within about a minute instead of hanging.
+- `disconnect()` during a connection attempt abandons it: the attempt fails with `MPDError.connectionClosed` and no longer reopens the connection or starts a duplicate one.
+- Filters using MPD 0.24 operators or `added-since` throw `MPDError.unsupportedByServer` on older servers; `MPDFilter.minimumVersion` reports the requirement. `MPDFilter.audioFormat(_:)` and `audioFormatMatching(_:)` replace `audioFormat(_:_:)`, which accepted comparisons MPD rejects.
 - Long `add([uris])` lists are split below the command list size limit, and `queue()` is fetched in pages.
 - Methods that need a newer MPD throw `MPDError.unsupportedByServer` without sending anything; `supports(_:)` checks a version.
 - Tag types and protocol features: `tagTypes()`, `availableTagTypes()`, `setTagTypes(_:)`, `protocolFeatures()`, `availableProtocolFeatures()`, `setProtocolFeatures(_:)`, and matching `Configuration` settings, applied again after every reconnection.

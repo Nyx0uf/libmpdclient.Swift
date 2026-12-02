@@ -8,6 +8,9 @@ import Synchronization
 /// `send` or `receive` concurrently with itself.
 public protocol MPDTransport: Sendable {
 	/// Writes bytes to the server.
+	///
+	/// Throws `MPDError.connectionClosed` when the server had already closed the stream,
+	/// so the bytes never reached it; other failures throw other errors.
 	func send(_ data: Data) async throws
 
 	/// Returns the next chunk of received bytes; an empty chunk means the server closed the stream.
@@ -77,15 +80,49 @@ public final class NetworkTransport: MPDTransport {
 		self.connection = connection
 	}
 
+	/// How long a TCP connection stays silent before keepalive probes start, in seconds.
+	private static let keepaliveIdle = 30
+
+	/// The interval between keepalive probes, in seconds.
+	private static let keepaliveInterval = 10
+
+	/// How many unanswered keepalive probes fail the connection.
+	private static let keepaliveCount = 3
+
 	/// Opens a connection and waits until it is ready.
+	///
+	/// TCP connections send keepalive probes, so a server that disappears (such as after
+	/// a network change) fails pending calls within about a minute instead of never.
 	///
 	/// - Parameters:
 	///   - endpoint: The server address.
 	///   - timeout: How long to wait for the connection before failing with `MPDError.timedOut`.
 	public static func connect(to endpoint: MPDEndpoint, timeout: Duration = .seconds(10)) async throws -> NetworkTransport {
-		let transport = try NetworkTransport(connection: NWConnection(to: endpoint.networkEndpoint(), using: .tcp))
+		let transport = try NetworkTransport(connection: NWConnection(to: endpoint.networkEndpoint(), using: parameters(for: endpoint)))
 		try await transport.start(timeout: timeout)
 		return transport
+	}
+
+	/// The connection parameters: TCP with keepalive, or plain parameters for a Unix socket.
+	private static func parameters(for endpoint: MPDEndpoint) -> NWParameters {
+		if case .unixSocket = endpoint {
+			return .tcp
+		}
+		let options = NWProtocolTCP.Options()
+		options.enableKeepalive = true
+		options.keepaliveIdle = keepaliveIdle
+		options.keepaliveInterval = keepaliveInterval
+		options.keepaliveCount = keepaliveCount
+		return NWParameters(tls: nil, tcp: options)
+	}
+
+	/// Whether an error means the server closed or reset the connection.
+	private static func isClosedByServer(_ error: NWError) -> Bool {
+		guard case let .posix(code) = error else {
+			return false
+		}
+
+		return code == .ECONNRESET || code == .EPIPE
 	}
 
 	/// Starts the connection and resumes once it is ready, failed or timed out.
@@ -141,11 +178,15 @@ public final class NetworkTransport: MPDTransport {
 	}
 
 	/// Writes bytes and waits until the connection has processed them.
+	///
+	/// Throws `MPDError.connectionClosed` when the server had reset the connection.
 	public func send(_ data: Data) async throws {
 		try await withTaskCancellationHandler {
 			try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
 				connection.send(content: data, completion: .contentProcessed { error in
-					if let error {
+					if let error, Self.isClosedByServer(error) {
+						continuation.resume(throwing: MPDError.connectionClosed)
+					} else if let error {
 						continuation.resume(throwing: MPDError.connectionFailed(error.localizedDescription))
 					} else {
 						continuation.resume()
@@ -159,6 +200,7 @@ public final class NetworkTransport: MPDTransport {
 
 	/// Waits for the next chunk of bytes.
 	///
+	/// A reset by the server counts as the end of the stream, like an orderly close.
 	/// Cancelling the calling task closes the connection, since a partly read
 	/// response would leave the protocol out of step.
 	public func receive() async throws -> Data {
@@ -167,7 +209,7 @@ public final class NetworkTransport: MPDTransport {
 				connection.receive(minimumIncompleteLength: 1, maximumLength: Self.maximumChunkSize) { [connection] data, _, isComplete, error in
 					if let data, !data.isEmpty {
 						continuation.resume(returning: data)
-					} else if isComplete || connection.state == .cancelled {
+					} else if isComplete || connection.state == .cancelled || error.map(Self.isClosedByServer) == true {
 						continuation.resume(returning: Data())
 					} else if let error {
 						continuation.resume(throwing: MPDError.connectionFailed(error.localizedDescription))

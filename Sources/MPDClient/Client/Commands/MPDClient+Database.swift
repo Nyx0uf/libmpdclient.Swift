@@ -42,12 +42,14 @@ extension MPDClient {
 	///   - sort: The result order, or `nil` for database order.
 	///   - window: A range of result indices to return, for paging.
 	public func find(_ filter: MPDFilter, sort: MPDSort? = nil, window: Range<Int>? = nil) async throws -> [MPDSong] {
-		try await MPDSong.list(from: execute(Self.query("find", filter, sort: sort, window: window)))
+		try await requireSupport(for: filter, command: "find")
+		return try await MPDSong.list(from: execute(Self.query("find", filter, sort: sort, window: window)))
 	}
 
 	/// Returns the songs that match a filter, ignoring case.
 	public func search(_ filter: MPDFilter, sort: MPDSort? = nil, window: Range<Int>? = nil) async throws -> [MPDSong] {
-		try await MPDSong.list(from: execute(Self.query("search", filter, sort: sort, window: window)))
+		try await requireSupport(for: filter, command: "search")
+		return try await MPDSong.list(from: execute(Self.query("search", filter, sort: sort, window: window)))
 	}
 
 	/// Adds the songs that match a filter exactly to the queue.
@@ -97,6 +99,7 @@ extension MPDClient {
 		window: Range<Int>? = nil,
 		at position: Int? = nil
 	) async throws {
+		try await requireSupport(for: filter, command: "searchaddpl")
 		if position != nil {
 			try await require(MPDVersion(0, 23), for: "searchaddpl with a position")
 		}
@@ -112,12 +115,14 @@ extension MPDClient {
 
 	/// Returns the distinct values of a tag, optionally restricted by a filter.
 	public func list(_ tag: MPDTag, filter: MPDFilter? = nil) async throws -> [String] {
+		try await requireSupport(for: filter, command: "list")
 		let arguments = [tag.rawValue] + (filter.map { [$0.expression] } ?? [])
 		return try await execute(MPDCommand("list", arguments: arguments)).values(for: tag.rawValue)
 	}
 
 	/// Returns the distinct values of a tag grouped by other tags, such as albums by album artist.
 	public func list(_ tag: MPDTag, filter: MPDFilter? = nil, groupedBy groups: [MPDTag]) async throws -> [MPDTagGroup] {
+		try await requireSupport(for: filter, command: "list")
 		var arguments = [tag.rawValue] + (filter.map { [$0.expression] } ?? [])
 		for group in groups {
 			arguments += ["group", group.rawValue]
@@ -127,12 +132,14 @@ extension MPDClient {
 
 	/// Returns the number of songs and their total duration in seconds for a filter.
 	public func count(_ filter: MPDFilter) async throws -> (songs: Int, duration: TimeInterval) {
+		try await requireSupport(for: filter, command: "count")
 		let fields = try await MPDFields(execute(MPDCommand("count", filter.expression)).pairs)
 		return (fields.int("songs") ?? 0, fields.double("playtime") ?? 0)
 	}
 
 	/// Returns the song count and total duration for each value of a tag, optionally restricted by a filter.
 	public func count(_ filter: MPDFilter? = nil, groupedBy tag: MPDTag) async throws -> [MPDCountGroup] {
+		try await requireSupport(for: filter, command: "count")
 		let arguments = (filter.map { [$0.expression] } ?? []) + ["group", tag.rawValue]
 		return try await MPDCountGroup.list(from: execute(MPDCommand("count", arguments: arguments)), groupedBy: tag)
 	}
@@ -178,9 +185,17 @@ extension MPDClient {
 		_ window: Range<Int>?,
 		_ position: MPDQueuePosition?
 	) async throws {
+		try await requireSupport(for: filter, command: name)
 		if position != nil {
 			try await require(MPDVersion(0, 23), for: "\(name) with a position")
 		}
 		try await execute(Self.query(name, filter, sort: sort, window: window, position: position?.argument))
+	}
+
+	/// Throws `MPDError.unsupportedByServer` when the server is too old for an operator or term in `filter`.
+	func requireSupport(for filter: MPDFilter?, command: String) async throws {
+		if let minimum = filter?.minimumVersion, minimum > MPDVersion(0, 21) {
+			try await require(minimum, for: "\(command) with this filter")
+		}
 	}
 }

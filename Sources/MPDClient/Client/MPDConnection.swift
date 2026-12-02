@@ -25,11 +25,16 @@ public actor MPDConnection {
 	/// Whether the connection has been closed and can no longer be used.
 	public private(set) var isClosed = false
 
-	/// Whether the server closed the connection before sending any byte of the reply to the last request.
+	/// Whether the server closed or reset the connection before the last request was written,
+	/// or before sending any byte of its reply.
 	///
 	/// MPD closes idle client connections after its `connection_timeout`, without reading
 	/// pending input. When this is `true`, the server did not run the last request,
 	/// so it is safe to send it again on a new connection.
+	///
+	/// This assumes MPD answers every request it runs before closing. A server that runs a
+	/// request and then exits without replying looks the same; with MPD, only `kill` does
+	/// that, and the replacement connection then fails because the server is gone.
 	private(set) var closedByServerBeforeReply = false
 
 	/// Bytes of the current exchange's reply received so far.
@@ -82,7 +87,7 @@ public actor MPDConnection {
 	public func execute(_ command: MPDCommand) async throws -> MPDResponse {
 		let line = try command.encoded()
 		return try await exclusively {
-			try await transport.send(Data(line.utf8))
+			try await send(Data(line.utf8))
 			let (response, terminator) = try await readResponse()
 			guard terminator == .ok else {
 				throw MPDError.malformedResponse("Unexpected list_OK outside a command list")
@@ -105,7 +110,7 @@ public actor MPDConnection {
 		}
 		text += "command_list_end\n"
 		return try await exclusively {
-			try await transport.send(Data(text.utf8))
+			try await send(Data(text.utf8))
 			var responses: [MPDResponse] = []
 			responses.reserveCapacity(commands.count)
 			for _ in commands {
@@ -206,6 +211,18 @@ public actor MPDConnection {
 				throw CancellationError()
 			}
 			throw wasClosed ? MPDError.connectionClosed : error
+		}
+	}
+
+	/// Writes a request, noting when the server had already closed the connection, since it then never read the request.
+	private func send(_ data: Data) async throws {
+		do {
+			try await transport.send(data)
+		} catch MPDError.connectionClosed {
+			if !isClosed {
+				closedByServerBeforeReply = true
+			}
+			throw MPDError.connectionClosed
 		}
 	}
 

@@ -175,8 +175,9 @@ extension MPDClient {
 		}
 	}
 
-	/// Runs `playlistfind` or `playlistsearch`, checking the server version for sort and window.
+	/// Runs `playlistfind` or `playlistsearch`, checking the server version for the filter, sort and window.
 	private func queueQuery(_ name: String, _ filter: MPDFilter, _ sort: MPDSort?, _ window: Range<Int>?) async throws -> [MPDSong] {
+		try await requireSupport(for: filter, command: name)
 		if sort != nil || window != nil {
 			try await require(MPDVersion(0, 24), for: "\(name) with sort or window")
 		}
