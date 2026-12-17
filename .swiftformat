@@ -1,5 +1,6 @@
+# SwiftFormat configuration shared by Kiroshi, Esper, MaCave, Altly and Torukia: keep the five files identical.
 --min-version 0.64.1
---swift-version 6.3
+--swift-version 6.4
 --language-mode 6
 
 # Keep automatic formatting limited to layout; SwiftLint owns code quality.

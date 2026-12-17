@@ -3,6 +3,8 @@
 .build/
 .swiftpm/
 build/
+# The Claude Code build skill is project configuration, not build output
+!.claude/skills/build/
 xcuserdata/
 **/xcuserdata/
 *.xcuserstate
