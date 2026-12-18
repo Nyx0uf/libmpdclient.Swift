@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.2 (2026-12-18)
+
 - MPD 0.25 support, following libmpdclient 2.25–2.28: the `DiscSubtitle` and `ReleaseType` tags (`MPDTag.discSubtitle`, `MPDTag.releaseType`) and the `RealUri` song property (`MPDSong.realURI`), which was previously stored as a tag.
 - `MPDSong.rangeStart` and `MPDSong.rangeEnd` parse the `Range` property in seconds.
 

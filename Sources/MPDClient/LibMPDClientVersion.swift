@@ -5,7 +5,7 @@ public enum LibMPDClientVersion {
 	/// Release year, in the Gregorian calendar.
 	public static let year = 2026
 	/// Release number within `year`, starting at 1.
-	public static let release = 1
+	public static let release = 2
 	/// Bug-fix number within `year.release`, starting at 0.
 	public static let patch = 0
 
