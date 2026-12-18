@@ -139,6 +139,9 @@ public struct MPDTag: RawRepresentable, Sendable, Hashable, CustomStringConverti
 	/// The disc number, possibly in `N/TOTAL` form.
 	public static let disc = MPDTag(rawValue: "Disc")
 
+	/// The disc subtitle in a multi-disc album (MPD 0.25 or later).
+	public static let discSubtitle = MPDTag(rawValue: "DiscSubtitle")
+
 	/// The record label.
 	public static let label = MPDTag(rawValue: "Label")
 
@@ -162,6 +165,9 @@ public struct MPDTag: RawRepresentable, Sendable, Hashable, CustomStringConverti
 
 	/// The MusicBrainz work identifier.
 	public static let musicBrainzWorkID = MPDTag(rawValue: "MUSICBRAINZ_WORKID")
+
+	/// The release type as MusicBrainz defines it, such as `album` or `single` (MPD 0.25 or later).
+	public static let releaseType = MPDTag(rawValue: "ReleaseType")
 
 	/// Canonical spellings of known tags, keyed by lowercased name.
 	private static let canonical: [String: String] = Dictionary(
@@ -193,6 +199,7 @@ public struct MPDTag: RawRepresentable, Sendable, Hashable, CustomStringConverti
 			"Grouping",
 			"Comment",
 			"Disc",
+			"DiscSubtitle",
 			"Label",
 			"MUSICBRAINZ_ARTISTID",
 			"MUSICBRAINZ_ALBUMID",
@@ -200,7 +207,8 @@ public struct MPDTag: RawRepresentable, Sendable, Hashable, CustomStringConverti
 			"MUSICBRAINZ_TRACKID",
 			"MUSICBRAINZ_RELEASETRACKID",
 			"MUSICBRAINZ_RELEASEGROUPID",
-			"MUSICBRAINZ_WORKID"
+			"MUSICBRAINZ_WORKID",
+			"ReleaseType"
 		].map { ($0.lowercased(), $0) }
 	)
 }

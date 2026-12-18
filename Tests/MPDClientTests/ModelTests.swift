@@ -83,6 +83,28 @@ struct ModelTests {
 		#expect(songs[1].id == "b/two.mp3")
 	}
 
+	/// MPD 0.25 song properties stay out of the tags, and the playback range is parsed in seconds.
+	@Test func parsesSongRangeAndRealURI() throws {
+		let songs = try MPDSong.list(from: response("""
+		file: album.cue/track0002
+		RealUri: album.flac
+		Range: 60.500-120.000
+		DiscSubtitle: Live
+		ReleaseType: album
+		file: album.cue/track0003
+		Range: 120.000-
+
+		"""))
+		#expect(songs[0].realURI == "album.flac")
+		#expect(songs[0].tags[MPDTag(rawValue: "RealUri")] == nil)
+		#expect(songs[0].rangeStart == 60.5)
+		#expect(songs[0].rangeEnd == 120)
+		#expect(songs[0].tag(.discSubtitle) == "Live")
+		#expect(songs[0].tag(.releaseType) == "album")
+		#expect(songs[1].rangeStart == 120)
+		#expect(songs[1].rangeEnd == nil)
+	}
+
 	/// Directory listings mix songs, directories and playlists.
 	@Test func parsesDirectoryListing() throws {
 		let entries = try MPDDirectoryEntry.list(from: response("""

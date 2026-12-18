@@ -52,6 +52,9 @@ public struct MPDSong: Sendable, Hashable, Identifiable {
 	/// The played portion for CUE tracks, as the server sent it in `START-END` seconds.
 	public var range: String?
 
+	/// For a song that refers to part of another file, such as a CUE sheet track, the URI of that file (MPD 0.25 or later).
+	public var realURI: String?
+
 	/// The zero-based queue position, for queue entries only.
 	public var position: Int?
 
@@ -102,6 +105,16 @@ public struct MPDSong: Sendable, Hashable, Identifiable {
 		tag(.track).flatMap(Self.leadingNumber)
 	}
 
+	/// The start of ``range`` in seconds.
+	public var rangeStart: TimeInterval? {
+		rangeBounds?.start
+	}
+
+	/// The end of ``range`` in seconds, or `nil` when the range is open and plays to the end of the song.
+	public var rangeEnd: TimeInterval? {
+		rangeBounds?.end
+	}
+
 	/// The disc number without any `/TOTAL` suffix.
 	public var discNumber: Int? {
 		tag(.disc).flatMap(Self.leadingNumber)
@@ -116,6 +129,7 @@ public struct MPDSong: Sendable, Hashable, Identifiable {
 		"time",
 		"duration",
 		"range",
+		"realuri",
 		"pos",
 		"id",
 		"prio"
@@ -137,6 +151,7 @@ public struct MPDSong: Sendable, Hashable, Identifiable {
 		added = fields.date("Added")
 		format = fields["Format"].map(MPDAudioFormat.init)
 		range = fields["Range"]
+		realURI = fields["RealUri"]
 		position = fields.int("Pos")
 		queueID = fields.int("Id")
 		priority = fields.int("Prio")
@@ -145,6 +160,24 @@ public struct MPDSong: Sendable, Hashable, Identifiable {
 	/// Parses every song in a response.
 	static func list(from response: MPDResponse) -> [MPDSong] {
 		response.groups(startingWith: ["file"]).compactMap { MPDSong(pairs: $0) }
+	}
+
+	/// The bounds of ``range`` parsed from `START-END` or `START-`, or `nil` when it is missing or malformed.
+	private var rangeBounds: (start: TimeInterval, end: TimeInterval?)? {
+		guard let range, let separator = range.firstIndex(of: "-"), let start = TimeInterval(range[..<separator]) else {
+			return nil
+		}
+
+		let endText = range[range.index(after: separator)...]
+		if endText.isEmpty {
+			return (start, nil)
+		}
+
+		guard let end = TimeInterval(endText) else {
+			return nil
+		}
+
+		return (start, end)
 	}
 
 	/// Parses the number before an optional `/` in values such as `3/12`.
