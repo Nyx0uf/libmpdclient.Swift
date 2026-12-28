@@ -98,6 +98,9 @@ extension MPDClient {
 
 	/// Sets the consume mode; `oneshot` requires MPD 0.24 or later.
 	public func setConsume(_ mode: MPDOneShotMode) async throws {
+		if mode == .oneshot {
+			try await require(MPDVersion(0, 24), for: "consume oneshot")
+		}
 		try await run("consume", mode.rawValue)
 	}
 

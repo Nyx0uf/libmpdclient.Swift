@@ -66,7 +66,7 @@ struct MPDResponseParser {
 	mutating func next() throws(MPDError) -> Event? {
 		if let count = pendingBinaryCount {
 			// The payload is followed by a single newline that is not part of the data.
-			guard buffer.count - start >= count + 1 else {
+			guard buffer.count - start > count else {
 				return nil
 			}
 

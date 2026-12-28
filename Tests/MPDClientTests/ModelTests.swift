@@ -138,4 +138,10 @@ struct ModelTests {
 		#expect(outputs[0].attributes == ["dop": "0"])
 		#expect(!outputs[1].isEnabled)
 	}
+
+	/// Malformed output attributes are skipped, and values may be empty or contain `=`.
+	@Test func parsesUnusualOutputAttributes() throws {
+		let pairs = try response("outputid: 0\nattribute: \nattribute: =x\nattribute: allowed_formats=\nattribute: a=b=c\n").pairs
+		#expect(MPDOutput(pairs: pairs)?.attributes == ["allowed_formats": "", "a": "b=c"])
+	}
 }

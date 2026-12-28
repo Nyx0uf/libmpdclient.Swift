@@ -26,7 +26,8 @@ public actor MPDClient {
 
 		/// The binary chunk size requested with `binarylimit`, in bytes, or `nil` for the server default.
 		///
-		/// Larger chunks fetch cover art in fewer round trips. Requires MPD 0.22.4 or later.
+		/// Larger chunks fetch cover art in fewer round trips. Requires MPD 0.22.4 or later; a server whose
+		/// `max_output_buffer_size` is too small for the requested size keeps its default.
 		public var binaryChunkSize: Int?
 
 		/// The partition to use after connecting, or `nil` for the server's default partition.
@@ -134,8 +135,15 @@ public actor MPDClient {
 				connection = nil
 			}
 		}
+		let generation = connectionGeneration
 		if let pendingConnection {
-			return try await pendingConnection.value
+			let opened = try await pendingConnection.value
+			guard connectionGeneration == generation else {
+				// `disconnect()` abandoned this connection; the caller that started it closes it.
+				throw MPDError.connectionClosed
+			}
+
+			return opened
 		}
 		let configuration = configuration
 		let session = session
@@ -144,7 +152,6 @@ public actor MPDClient {
 			try await Self.open(configuration, session: session, makeTransport: makeTransport)
 		}
 		pendingConnection = task
-		let generation = connectionGeneration
 		let opened: MPDConnection
 		do {
 			opened = try await task.value
@@ -370,7 +377,11 @@ public actor MPDClient {
 				_ = try await connection.execute(MPDCommand("password", password))
 			}
 			if let size = configuration.binaryChunkSize, connection.serverVersion >= MPDVersion(0, 22, 4) {
-				_ = try await connection.execute(MPDCommand("binarylimit", String(max(size, 64))))
+				do {
+					_ = try await connection.execute(MPDCommand("binarylimit", String(max(size, 64))))
+				} catch let MPDError.server(ack) where ack.code == .argument {
+					// The size exceeds the server's output buffer; its default chunk size works too.
+				}
 			}
 			if let partition = session.partition {
 				_ = try await connection.execute(MPDCommand("partition", partition))

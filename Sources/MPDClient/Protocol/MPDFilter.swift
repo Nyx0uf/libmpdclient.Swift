@@ -32,7 +32,7 @@ public indirect enum MPDFilter: Sendable, Hashable {
 	/// Negates a filter.
 	case not(MPDFilter)
 
-	/// Matches when every filter matches.
+	/// Matches when every filter matches; an empty list matches every song.
 	case and([MPDFilter])
 
 	/// Comparison operators accepted in tag expressions.
@@ -108,7 +108,7 @@ public indirect enum MPDFilter: Sendable, Hashable {
 
 			case let .and(filters):
 				guard filters.count > 1 else {
-					return filters.first?.expression ?? "(any contains \"\")"
+					return filters.first?.expression ?? MPDFilter.base("").expression
 				}
 
 				return "(" + filters.map(\.expression).joined(separator: " AND ") + ")"
@@ -170,6 +170,11 @@ public struct MPDSort: Sendable, Hashable {
 	private init(key: String, descending: Bool) {
 		self.key = key
 		self.descending = descending
+	}
+
+	/// The oldest MPD version that can sort by this key.
+	var minimumVersion: MPDVersion {
+		key == "Added" ? MPDVersion(0, 24) : MPDVersion(0, 21)
 	}
 
 	/// The `sort` argument value, prefixed with `-` for descending order.

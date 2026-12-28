@@ -103,6 +103,35 @@ struct ConnectionLifecycleTests {
 		#expect(transports.remaining == 1)
 	}
 
+	/// `disconnect()` also fails a caller that joined another caller's connection attempt, whose connection it never uses.
+	@Test func disconnectFailsJoinedAttempt() async throws {
+		let transport = ScriptedTransport(script: [Self.setup, .init(request: "next\n", reply: ["OK\n"])])
+		let gate = Gate()
+		let isOpening = Gate()
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in
+			isOpening.open()
+			await gate.wait()
+			return transport
+		}
+		let first = Task {
+			try await client.connect()
+		}
+		await isOpening.wait()
+		let joined = Task {
+			try await client.next()
+		}
+		try await Task.sleep(for: .milliseconds(20))
+		await client.disconnect()
+		gate.open()
+		await #expect(throws: (any Error).self) {
+			try await first.value
+		}
+		await #expect(throws: (any Error).self) {
+			try await joined.value
+		}
+		#expect(!transport.sent.contains("next\n"))
+	}
+
 	/// `killServer()` replaces a connection the server closed while idle, instead of taking it for a successful `kill`.
 	@Test func killsServerAfterIdleTimeout() async throws {
 		let first = ScriptedTransport(script: [Self.setup])

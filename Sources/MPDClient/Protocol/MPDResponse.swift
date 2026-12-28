@@ -13,6 +13,16 @@ public struct MPDPair: Sendable, Hashable {
 		self.key = key
 		self.value = value
 	}
+
+	/// Splits a `name=value` text at the first `=`, even when a combining mark follows it; a missing `=` gives an empty value.
+	static func splitAssignment(_ text: String) -> (name: String, value: String) {
+		let scalars = text.unicodeScalars
+		guard let equals = scalars.firstIndex(of: "=") else {
+			return (text, "")
+		}
+
+		return (String(scalars[..<equals]), String(scalars[scalars.index(after: equals)...]))
+	}
 }
 
 /// The complete, successful response to one command.

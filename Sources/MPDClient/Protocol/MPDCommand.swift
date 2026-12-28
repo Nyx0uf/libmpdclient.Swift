@@ -24,14 +24,16 @@ public struct MPDCommand: Sendable, Hashable, CustomStringConvertible {
 
 	/// Returns the wire form of the command, terminated by a newline.
 	///
-	/// The protocol is line-based, so a name or argument that contains a line break is rejected.
+	/// The protocol is line-based, so an argument that contains a line feed is rejected. The error leaves the
+	/// argument out, since it may be a password.
 	public func encoded() throws(MPDError) -> String {
 		guard !name.isEmpty, !name.contains(where: { $0 == " " || $0.isNewline }) else {
 			throw .invalidArgument("Invalid command name \(name.debugDescription)")
 		}
 
-		if let argument = arguments.first(where: { $0.contains(where: \.isNewline) }) {
-			throw .invalidArgument("Argument \(argument.debugDescription) contains a line break")
+		// Only a line feed ends a command: file names and tags may contain other line separators.
+		if arguments.contains(where: { $0.utf8.contains(UInt8(ascii: "\n")) }) {
+			throw .invalidArgument("An argument of \(name) contains a line break")
 		}
 		return description + "\n"
 	}

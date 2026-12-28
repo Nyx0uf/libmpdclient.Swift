@@ -96,12 +96,63 @@ struct ExtendedCommandTests {
 		#expect(transport.sent.count == 3)
 	}
 
+	/// The request for one page of the queue, and its reply for a queue `version` with entries at `positions`.
+	private static func queuePage(from start: Int, version: Int, positions: Range<Int>) -> ScriptedTransport.Step {
+		let songs = positions.map { "file: \($0).flac\nPos: \($0)\nId: \($0)\n" }.joined()
+		return .init(
+			request: "command_list_ok_begin\nstatus\nplaylistinfo \"\(start):\(start + 2000)\"\ncommand_list_end\n",
+			reply: ["playlist: \(version)\nstate: stop\nlist_OK\n\(songs)list_OK\nOK\n"]
+		)
+	}
+
 	/// The queue is fetched in pages until a short page arrives.
 	@Test func pagesTheQueue() async throws {
 		let (client, _) = client([
-			.init(request: "playlistinfo \"0:2000\"\n", reply: ["file: a.flac\nPos: 0\nId: 1\nOK\n"])
+			Self.queuePage(from: 0, version: 1, positions: 0..<2000),
+			Self.queuePage(from: 2000, version: 1, positions: 2000..<2001)
 		])
-		#expect(try await client.queue().map(\.queueID) == [1])
+		#expect(try await client.queue().map(\.queueID) == Array(0..<2001))
+	}
+
+	/// A queue that changes between two pages, or shrinks below the next page, is fetched again.
+	@Test func refetchesQueueChangedBetweenPages() async throws {
+		var shrunk = Self.queuePage(from: 2000, version: 3, positions: 0..<0)
+		shrunk.reply = ["playlist: 3\nstate: stop\nlist_OK\nACK [2@1] {playlistinfo} Bad song index\n"]
+		let (client, transport) = client([
+			Self.queuePage(from: 0, version: 1, positions: 0..<2000),
+			Self.queuePage(from: 2000, version: 2, positions: 2000..<2001),
+			Self.queuePage(from: 0, version: 2, positions: 0..<2000),
+			shrunk,
+			Self.queuePage(from: 0, version: 3, positions: 0..<3)
+		])
+		#expect(try await client.queue().map(\.queueID) == [0, 1, 2])
+		#expect(transport.sent.count == 6)
+	}
+
+	/// Priorities for many entries are split into commands the server accepts, and an empty list sends nothing.
+	@Test func splitsPriorityTargets() async throws {
+		let first = (0..<40).map { " \"\($0)\"" }.joined()
+		let (client, transport) = client([
+			.init(
+				request: "command_list_ok_begin\nprioid \"5\"\(first)\nprioid \"5\" \"40\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nOK\n"]
+			)
+		])
+		try await client.setPriority(5, ids: Array(0...40))
+		try await client.setPriority(5, ids: [])
+		try await client.setPriority(5, positions: [])
+		#expect(transport.sent.count == 2)
+	}
+
+	/// A server that cannot send chunks of the requested size keeps its default instead of failing every connection.
+	@Test func toleratesRejectedBinaryLimit() async throws {
+		let transport = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["ACK [2@0] {binarylimit} Number too large: 1048576\n"]),
+			.init(request: "ping\n", reply: ["OK\n"])
+		])
+		let client = MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in transport }
+		try await client.ping()
+		#expect(transport.sent.last == "ping\n")
 	}
 
 	/// Tag types configured on the client are applied to every new connection.
@@ -367,6 +418,18 @@ struct VersionedCommand: Sendable, CustomTestStringConvertible {
 			previous: MPDVersion(0, 23, 5)
 		) {
 			_ = try await $0.playlistURIs("Mix", range: 1..<3)
+		},
+		.init(request: "consume \"oneshot\"\n", minimum: MPDVersion(0, 24), previous: MPDVersion(0, 23, 5)) {
+			try await $0.setConsume(.oneshot)
+		},
+		.init(request: "find \"(base \\\"\\\")\" \"sort\" \"-Added\"\n", minimum: MPDVersion(0, 24), previous: MPDVersion(0, 23, 5)) {
+			_ = try await $0.find(.and([]), sort: .added(descending: true))
+		},
+		.init(request: "delpartition \"zone\"\n", minimum: MPDVersion(0, 22), previous: MPDVersion(0, 21)) {
+			try await $0.deletePartition("zone")
+		},
+		.init(request: "moveoutput \"Speakers\"\n", minimum: MPDVersion(0, 22), previous: MPDVersion(0, 21)) {
+			try await $0.moveOutputToCurrentPartition("Speakers")
 		}
 	]
 }

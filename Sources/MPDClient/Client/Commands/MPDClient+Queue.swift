@@ -5,11 +5,34 @@ import Foundation
 /// Queue commands.
 extension MPDClient {
 	/// Returns every entry in the queue, fetched in pages to stay below the server's output buffer limit.
+	///
+	/// Starts over when the queue changes between two pages. After ten such changes, the pages are returned
+	/// as they are, so a queue that never stops changing cannot block the caller.
 	public func queue() async throws -> [MPDSong] {
 		let pageSize = 2000
+		var remainingRestarts = 10
 		var songs: [MPDSong] = []
+		var version: String?
 		while true {
-			let page = try await queue(songs.count..<songs.count + pageSize)
+			let range = MPDRangeArgument.format(songs.count..<songs.count + pageSize)
+			let page: [MPDSong]
+			do {
+				// A command list runs without interruption, so the version belongs to the page.
+				let responses = try await executeList([MPDCommand("status"), MPDCommand("playlistinfo", range)])
+				let pageVersion = responses[0].value(for: "playlist")
+				if !songs.isEmpty, pageVersion != version, remainingRestarts > 0 {
+					remainingRestarts -= 1
+					songs = []
+					continue
+				}
+				version = pageVersion
+				page = MPDSong.list(from: responses[1])
+			} catch let MPDError.server(ack) where ack.code == .argument && !songs.isEmpty && remainingRestarts > 0 {
+				// The queue became shorter than the start of this page.
+				remainingRestarts -= 1
+				songs = []
+				continue
+			}
 			songs += page
 			if page.count < pageSize {
 				return songs
@@ -144,7 +167,7 @@ extension MPDClient {
 
 	/// Sets the priority, from 0 to 255, of queue entries; higher plays first in random mode.
 	public func setPriority(_ priority: Int, ids: [Int]) async throws {
-		try await execute(MPDCommand("prioid", arguments: [String(min(max(priority, 0), 255))] + ids.map(String.init)))
+		try await setPriority("prioid", priority, targets: ids.map(String.init))
 	}
 
 	/// Removes every entry from the queue.
@@ -159,8 +182,7 @@ extension MPDClient {
 
 	/// Sets the priority, from 0 to 255, of the entries in ranges of queue positions.
 	public func setPriority(_ priority: Int, positions: [Range<Int>]) async throws {
-		let ranges = positions.map(MPDRangeArgument.format)
-		try await execute(MPDCommand("prio", arguments: [String(min(max(priority, 0), 255))] + ranges))
+		try await setPriority("prio", priority, targets: positions.map(MPDRangeArgument.format))
 	}
 
 	/// Plays only part of a queue entry, from `start` to `end` seconds; `nil` bounds mean the song's start or end.
@@ -178,6 +200,16 @@ extension MPDClient {
 	/// Removes the tags added to a queue entry, or only the values of one tag.
 	public func clearTags(id: Int, tag: MPDTag? = nil) async throws {
 		try await execute(MPDCommand("cleartagid", arguments: [String(id)] + (tag.map { [$0.rawValue] } ?? [])))
+	}
+
+	/// Runs `prio` or `prioid` on any number of targets; without targets, nothing is sent.
+	private func setPriority(_ name: String, _ priority: Int, targets: [String]) async throws {
+		// MPD 0.21 accepts at most 48 words per command, and newer servers a few more.
+		let limit = 40
+		let value = String(min(max(priority, 0), 255))
+		try await executeBatched(stride(from: 0, to: targets.count, by: limit).map { start in
+			MPDCommand(name, arguments: [value] + targets[start..<min(start + limit, targets.count)])
+		})
 	}
 
 	/// Runs `playlistfind` or `playlistsearch`, checking the server version for the filter, sort and window.

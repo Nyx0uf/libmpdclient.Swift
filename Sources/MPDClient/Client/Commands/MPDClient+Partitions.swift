@@ -23,13 +23,15 @@ extension MPDClient {
 		try await run("newpartition", name)
 	}
 
-	/// Deletes a partition; it must not be the current partition of any client and must have no outputs.
+	/// Deletes a partition (MPD 0.22 or later); it must not be the current partition of any client and must have no outputs.
 	public func deletePartition(_ name: String) async throws {
+		try await require(MPDVersion(0, 22), for: "delpartition")
 		try await run("delpartition", name)
 	}
 
-	/// Moves an output, by name, into the current partition.
+	/// Moves an output, by name, into the current partition (MPD 0.22 or later).
 	public func moveOutputToCurrentPartition(_ outputName: String) async throws {
+		try await require(MPDVersion(0, 22), for: "moveoutput")
 		try await run("moveoutput", outputName)
 	}
 }

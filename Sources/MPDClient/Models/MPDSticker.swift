@@ -104,7 +104,7 @@ enum MPDStickerParser {
 	static func stickers(from response: MPDResponse) -> [String: String] {
 		var stickers: [String: String] = [:]
 		for value in response.values(for: "sticker") {
-			let (name, stickerValue) = split(value)
+			let (name, stickerValue) = MPDPair.splitAssignment(value)
 			stickers[name] = stickerValue
 		}
 		return stickers
@@ -117,7 +117,7 @@ enum MPDStickerParser {
 		for pair in response.pairs {
 			if pair.key == "sticker" {
 				if let current = uri {
-					matches.append(MPDStickerMatch(uri: current, value: split(pair.value).value))
+					matches.append(MPDStickerMatch(uri: current, value: MPDPair.splitAssignment(pair.value).value))
 					uri = nil
 				}
 			} else {
@@ -125,15 +125,5 @@ enum MPDStickerParser {
 			}
 		}
 		return matches
-	}
-
-	/// Splits `name=value` at the first `=`, even when a combining mark follows it; a missing `=` gives an empty value.
-	private static func split(_ text: String) -> (name: String, value: String) {
-		let scalars = text.unicodeScalars
-		guard let equals = scalars.firstIndex(of: "=") else {
-			return (text, "")
-		}
-
-		return (String(scalars[..<equals]), String(scalars[scalars.index(after: equals)...]))
 	}
 }

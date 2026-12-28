@@ -32,6 +32,33 @@ struct ProtocolTests {
 		}
 	}
 
+	/// Only a line feed ends a command, so other separators, which file names may contain, are accepted.
+	@Test(arguments: ["\r", "\u{0B}", "\u{85}", "\u{2028}"])
+	func acceptsOtherSeparators(_ separator: String) throws {
+		#expect(try MPDCommand("add", "a\(separator)b").encoded() == "add \"a\(separator)b\"\n")
+	}
+
+	/// The error for a line break leaves out the argument, which may be a password.
+	@Test func hidesRejectedArgument() {
+		let error = #expect(throws: MPDError.self) {
+			try MPDCommand("password", "secret\r\n").encoded()
+		}
+		#expect(error?.localizedDescription.contains("secret") == false)
+	}
+
+	/// An absurd binary size waits for more data instead of overflowing.
+	@Test func survivesHugeBinarySize() throws {
+		var parser = MPDResponseParser()
+		parser.append(Data("binary: \(Int.max)\nabc".utf8))
+		#expect(try parser.next() == .pair(MPDPair(key: "binary", value: String(Int.max))))
+		#expect(try parser.next() == nil)
+	}
+
+	/// An empty conjunction matches every song, with or without tags.
+	@Test func matchesEverythingWithoutFilters() {
+		#expect(MPDFilter.and([]).expression == #"(base "")"#)
+	}
+
 	/// Filter values are escaped once in the expression and again as an argument.
 	@Test func escapesFilterTwice() throws {
 		let filter = MPDFilter.and([.tag(.artist, .equal, #"Guns "N" Roses"#), .not(.tag(.album, .contains, "Live"))])

@@ -210,8 +210,10 @@ public struct MPDOutput: Sendable, Hashable, Identifiable {
 		isEnabled = fields.bool("outputenabled") ?? false
 		var attributes: [String: String] = [:]
 		for pair in pairs where pair.key == "attribute" {
-			let parts = pair.value.split(separator: "=", maxSplits: 1).map(String.init)
-			attributes[parts[0]] = parts.count > 1 ? parts[1] : ""
+			let (name, value) = MPDPair.splitAssignment(pair.value)
+			if !name.isEmpty {
+				attributes[name] = value
+			}
 		}
 		self.attributes = attributes
 	}

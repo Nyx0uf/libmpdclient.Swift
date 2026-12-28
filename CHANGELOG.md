@@ -11,6 +11,15 @@
 - Tags the server does not know no longer make every connection fail when they are in `Configuration.tagTypes`, and no longer disable every tag when passed to `setTagTypes(_:)`.
 - Dropping an `MPDClient` or `MPDConnection` without closing it closes its network connection.
 - `seek(to:)` with a negative time seeks to the start instead of backwards from the current position.
+- A server whose `max_output_buffer_size` is smaller than `Configuration.binaryChunkSize` keeps its default chunk size instead of failing every connection.
+- `setPriority(_:ids:)` and `setPriority(_:positions:)` accept any number of entries, including none.
+- `queue()` starts over when the queue changes between two pages, instead of skipping or repeating songs or failing.
+- `setConsume(.oneshot)` and `MPDSort.added` (MPD 0.24), and `deletePartition(_:)` and `moveOutputToCurrentPartition(_:)` (MPD 0.22) throw `MPDError.unsupportedByServer` on older servers.
+- An empty output attribute or an oversized `binary` length from the server no longer crashes the app.
+- Arguments may contain any separator except a line feed, and the error for a line feed no longer repeats the argument, which could be a password.
+- `MPDFilter.and([])` matches every song, including those without tags.
+- A command that joined a connection attempt abandoned by `disconnect()` fails instead of briefly using that connection.
+- The documentation of `comments(for:)` says that only the last value of a repeated name is returned.
 
 ## 2026.2.1 (2026-12-28)
 

@@ -29,7 +29,10 @@ extension MPDClient {
 		try await MPDDirectoryEntry.list(from: execute(MPDCommand("listallinfo", path)))
 	}
 
-	/// Returns every comment stored in a song file, including those MPD does not map to tags.
+	/// Returns the comments stored in a song file by name, including those MPD does not map to tags.
+	///
+	/// When a name occurs several times, only its last value is returned; to read them all, use the `pairs`
+	/// of `execute(MPDCommand("readcomments", uri))`.
 	public func comments(for uri: String) async throws -> [String: String] {
 		let pairs = try await execute(MPDCommand("readcomments", uri)).pairs
 		return Dictionary(pairs.map { ($0.key, $0.value) }) { _, last in last }
@@ -42,13 +45,13 @@ extension MPDClient {
 	///   - sort: The result order, or `nil` for database order.
 	///   - window: A range of result indices to return, for paging.
 	public func find(_ filter: MPDFilter, sort: MPDSort? = nil, window: Range<Int>? = nil) async throws -> [MPDSong] {
-		try await requireSupport(for: filter, command: "find")
+		try await requireSupport(for: filter, sort: sort, command: "find")
 		return try await MPDSong.list(from: execute(Self.query("find", filter, sort: sort, window: window)))
 	}
 
 	/// Returns the songs that match a filter, ignoring case.
 	public func search(_ filter: MPDFilter, sort: MPDSort? = nil, window: Range<Int>? = nil) async throws -> [MPDSong] {
-		try await requireSupport(for: filter, command: "search")
+		try await requireSupport(for: filter, sort: sort, command: "search")
 		return try await MPDSong.list(from: execute(Self.query("search", filter, sort: sort, window: window)))
 	}
 
@@ -101,7 +104,7 @@ extension MPDClient {
 		window: Range<Int>? = nil,
 		at position: Int? = nil
 	) async throws {
-		try await requireSupport(for: filter, command: "searchaddpl")
+		try await requireSupport(for: filter, sort: sort, command: "searchaddpl")
 		if sort != nil || window != nil {
 			try await require(MPDVersion(0, 22), for: "searchaddpl with sort or window")
 		}
@@ -190,7 +193,7 @@ extension MPDClient {
 		_ window: Range<Int>?,
 		_ position: MPDQueuePosition?
 	) async throws {
-		try await requireSupport(for: filter, command: name)
+		try await requireSupport(for: filter, sort: sort, command: name)
 		if sort != nil || window != nil {
 			try await require(MPDVersion(0, 22), for: "\(name) with sort or window")
 		}
@@ -204,10 +207,13 @@ extension MPDClient {
 		try await execute(Self.query(name, filter, sort: sort, window: window, position: position?.argument))
 	}
 
-	/// Throws `MPDError.unsupportedByServer` when the server is too old for an operator or term in `filter`.
-	func requireSupport(for filter: MPDFilter?, command: String) async throws {
+	/// Throws `MPDError.unsupportedByServer` when the server is too old for an operator or term in `filter`, or for `sort`.
+	func requireSupport(for filter: MPDFilter?, sort: MPDSort? = nil, command: String) async throws {
 		if let minimum = filter?.minimumVersion, minimum > MPDVersion(0, 21) {
 			try await require(minimum, for: "\(command) with this filter")
+		}
+		if let minimum = sort?.minimumVersion, minimum > MPDVersion(0, 21) {
+			try await require(minimum, for: "\(command) with this sort order")
 		}
 	}
 }
