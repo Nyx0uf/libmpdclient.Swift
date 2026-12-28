@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.2.1 (2026-12-28)
+
 - Correct the minimum MPD versions for positions, so older servers get `MPDError.unsupportedByServer` instead of an `ACK`: 0.23.3 for `add` (absolute positions included) and `addToPlaylist`, 0.23.4 for `searchAddToPlaylist`, and 0.23.5 for `findAdd` and `searchAdd` relative to the current song.
 - Check the server version for `sort` and `window` in `findAdd`, `searchAdd` and `searchAddToPlaylist` (MPD 0.22) and for a range in `playlistURIs(_:range:)` (MPD 0.24).
 
