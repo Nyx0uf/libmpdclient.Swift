@@ -66,16 +66,22 @@ extension MPDClient {
 	/// Adds a song or directory to the end of the queue, or at a position.
 	///
 	/// Directories are added recursively. Use `addSong(_:at:)` to get the new entry's identifier.
-	/// Positions relative to the current song need MPD 0.23 or later.
+	/// Any position needs MPD 0.23.3 or later; `addSong(_:at:)` accepts one on older servers.
 	public func add(_ uri: String, at position: MPDQueuePosition? = nil) async throws {
-		try await requireSupport(for: position, command: "add")
+		if position != nil {
+			try await require(MPDVersion(0, 23, 3), for: "add with a position")
+		}
 		try await execute(MPDCommand("add", arguments: [uri] + (position.map { [$0.argument] } ?? [])))
 	}
 
 	/// Adds one song and returns its queue identifier.
+	///
+	/// Positions relative to the current song need MPD 0.23 or later.
 	@discardableResult
 	public func addSong(_ uri: String, at position: MPDQueuePosition? = nil) async throws -> Int {
-		try await requireSupport(for: position, command: "addid")
+		if position?.isRelative == true {
+			try await require(MPDVersion(0, 23), for: "addid with a relative position")
+		}
 		let response = try await execute(MPDCommand("addid", arguments: [uri] + (position.map { [$0.argument] } ?? [])))
 		guard let id = response.value(for: "Id").flatMap({ Int($0) }) else {
 			throw MPDError.malformedResponse("addid returned no Id")
@@ -87,9 +93,11 @@ extension MPDClient {
 	/// Adds several songs or directories in order, at the end of the queue or from a position.
 	///
 	/// Large lists are sent in several command lists to stay below the server's command list size limit;
-	/// if one fails, the songs of earlier lists stay in the queue.
+	/// if one fails, the songs of earlier lists stay in the queue. Any position needs MPD 0.23.3 or later.
 	public func add(_ uris: [String], at position: MPDQueuePosition? = nil) async throws {
-		try await requireSupport(for: position, command: "add")
+		if position != nil {
+			try await require(MPDVersion(0, 23, 3), for: "add with a position")
+		}
 		try await executeBatched(uris.enumerated().map { index, uri in
 			MPDCommand("add", arguments: [uri] + (position.map { [$0.advanced(by: index).argument] } ?? []))
 		})
@@ -166,13 +174,6 @@ extension MPDClient {
 	/// Removes the tags added to a queue entry, or only the values of one tag.
 	public func clearTags(id: Int, tag: MPDTag? = nil) async throws {
 		try await execute(MPDCommand("cleartagid", arguments: [String(id)] + (tag.map { [$0.rawValue] } ?? [])))
-	}
-
-	/// Throws when `position` is relative to the current song and the server is older than MPD 0.23.
-	private func requireSupport(for position: MPDQueuePosition?, command: String) async throws {
-		if position?.isRelative == true {
-			try await require(MPDVersion(0, 23), for: "\(command) with a relative position")
-		}
 	}
 
 	/// Runs `playlistfind` or `playlistsearch`, checking the server version for the filter, sort and window.

@@ -3,14 +3,15 @@ import Foundation
 /// Where songs are inserted into the queue.
 ///
 /// An integer literal is an absolute position, so `add(uri, at: 3)` inserts at position 3.
+/// The minimum MPD version depends on the command; each method documents its own.
 public enum MPDQueuePosition: Sendable, Hashable, ExpressibleByIntegerLiteral {
 	/// An absolute, zero-based queue position.
 	case position(Int)
 
-	/// An offset after the current song: 0 inserts right after it (MPD 0.23 or later).
+	/// An offset after the current song: 0 inserts right after it.
 	case afterCurrent(Int)
 
-	/// An offset before the current song: 0 inserts right before it (MPD 0.23 or later).
+	/// An offset before the current song: 0 inserts right before it.
 	case beforeCurrent(Int)
 
 	/// Creates an absolute position from an integer literal.
@@ -18,7 +19,7 @@ public enum MPDQueuePosition: Sendable, Hashable, ExpressibleByIntegerLiteral {
 		self = .position(value)
 	}
 
-	/// Whether the position is relative to the current song, which needs MPD 0.23.
+	/// Whether the position is relative to the current song, which some commands support only on newer servers.
 	var isRelative: Bool {
 		if case .position = self {
 			return false

@@ -17,8 +17,11 @@ extension MPDClient {
 		try await MPDSong.list(from: execute(MPDCommand("listplaylistinfo", name)))
 	}
 
-	/// Returns only the song URIs of a stored playlist, optionally for a range of positions.
+	/// Returns only the song URIs of a stored playlist, optionally for a range of positions (MPD 0.24 or later).
 	public func playlistURIs(_ name: String, range: Range<Int>? = nil) async throws -> [String] {
+		if range != nil {
+			try await require(MPDVersion(0, 24), for: "listplaylist with a range")
+		}
 		let arguments = [name] + (range.map { [MPDRangeArgument.format($0)] } ?? [])
 		return try await execute(MPDCommand("listplaylist", arguments: arguments)).values(for: "file")
 	}
@@ -85,10 +88,10 @@ extension MPDClient {
 	/// - Parameters:
 	///   - name: The stored playlist name.
 	///   - uri: The song or directory to add.
-	///   - position: Where to insert it (MPD 0.23.1 or later), or `nil` for the end.
+	///   - position: Where to insert it (MPD 0.23.3 or later), or `nil` for the end.
 	public func addToPlaylist(_ name: String, uri: String, at position: Int? = nil) async throws {
 		if let position {
-			try await require(MPDVersion(0, 23, 1), for: "playlistadd with a position")
+			try await require(MPDVersion(0, 23, 3), for: "playlistadd with a position")
 			try await run("playlistadd", name, uri, String(position))
 		} else {
 			try await run("playlistadd", name, uri)

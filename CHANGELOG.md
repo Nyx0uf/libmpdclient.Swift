@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Correct the minimum MPD versions for positions, so older servers get `MPDError.unsupportedByServer` instead of an `ACK`: 0.23.3 for `add` (absolute positions included) and `addToPlaylist`, 0.23.4 for `searchAddToPlaylist`, and 0.23.5 for `findAdd` and `searchAdd` relative to the current song.
+- Check the server version for `sort` and `window` in `findAdd`, `searchAdd` and `searchAddToPlaylist` (MPD 0.22) and for a range in `playlistURIs(_:range:)` (MPD 0.24).
+
 ## 2026.2 (2026-12-18)
 
 - MPD 0.25 support, following libmpdclient 2.25–2.28: the `DiscSubtitle` and `ReleaseType` tags (`MPDTag.discSubtitle`, `MPDTag.releaseType`) and the `RealUri` song property (`MPDSong.realURI`), which was previously stored as a tag.

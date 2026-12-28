@@ -56,9 +56,10 @@ extension MPDClient {
 	///
 	/// - Parameters:
 	///   - filter: The filter expression.
-	///   - sort: The order in which the songs are added, or `nil` for database order.
-	///   - window: A range of result indices to add.
-	///   - position: Where to insert the songs (MPD 0.23 or later), or `nil` for the end.
+	///   - sort: The order in which the songs are added (MPD 0.22 or later), or `nil` for database order.
+	///   - window: A range of result indices to add (MPD 0.22 or later).
+	///   - position: Where to insert the songs (MPD 0.23 or later, or 0.23.5 when relative to the
+	///     current song), or `nil` for the end.
 	public func findAdd(
 		_ filter: MPDFilter,
 		sort: MPDSort? = nil,
@@ -72,9 +73,10 @@ extension MPDClient {
 	///
 	/// - Parameters:
 	///   - filter: The filter expression.
-	///   - sort: The order in which the songs are added, or `nil` for database order.
-	///   - window: A range of result indices to add.
-	///   - position: Where to insert the songs (MPD 0.23 or later), or `nil` for the end.
+	///   - sort: The order in which the songs are added (MPD 0.22 or later), or `nil` for database order.
+	///   - window: A range of result indices to add (MPD 0.22 or later).
+	///   - position: Where to insert the songs (MPD 0.23 or later, or 0.23.5 when relative to the
+	///     current song), or `nil` for the end.
 	public func searchAdd(
 		_ filter: MPDFilter,
 		sort: MPDSort? = nil,
@@ -89,9 +91,9 @@ extension MPDClient {
 	/// - Parameters:
 	///   - name: The stored playlist name.
 	///   - filter: The filter expression.
-	///   - sort: The order in which the songs are added, or `nil` for database order.
-	///   - window: A range of result indices to add.
-	///   - position: Where to insert the songs in the playlist (MPD 0.23 or later), or `nil` for the end.
+	///   - sort: The order in which the songs are added (MPD 0.22 or later), or `nil` for database order.
+	///   - window: A range of result indices to add (MPD 0.22 or later).
+	///   - position: Where to insert the songs in the playlist (MPD 0.23.4 or later), or `nil` for the end.
 	public func searchAddToPlaylist(
 		_ name: String,
 		_ filter: MPDFilter,
@@ -100,8 +102,11 @@ extension MPDClient {
 		at position: Int? = nil
 	) async throws {
 		try await requireSupport(for: filter, command: "searchaddpl")
+		if sort != nil || window != nil {
+			try await require(MPDVersion(0, 22), for: "searchaddpl with sort or window")
+		}
 		if position != nil {
-			try await require(MPDVersion(0, 23), for: "searchaddpl with a position")
+			try await require(MPDVersion(0, 23, 4), for: "searchaddpl with a position")
 		}
 		try await execute(Self.query(
 			"searchaddpl",
@@ -177,7 +182,7 @@ extension MPDClient {
 		return MPDCommand(name, arguments: arguments)
 	}
 
-	/// Runs `findadd` or `searchadd`, checking the server version for a position.
+	/// Runs `findadd` or `searchadd`, checking the server version for the filter, sort, window and position.
 	private func addMatches(
 		_ name: String,
 		_ filter: MPDFilter,
@@ -186,8 +191,15 @@ extension MPDClient {
 		_ position: MPDQueuePosition?
 	) async throws {
 		try await requireSupport(for: filter, command: name)
-		if position != nil {
-			try await require(MPDVersion(0, 23), for: "\(name) with a position")
+		if sort != nil || window != nil {
+			try await require(MPDVersion(0, 22), for: "\(name) with sort or window")
+		}
+		if let position {
+			if position.isRelative {
+				try await require(MPDVersion(0, 23, 5), for: "\(name) with a relative position")
+			} else {
+				try await require(MPDVersion(0, 23), for: "\(name) with a position")
+			}
 		}
 		try await execute(Self.query(name, filter, sort: sort, window: window, position: position?.argument))
 	}

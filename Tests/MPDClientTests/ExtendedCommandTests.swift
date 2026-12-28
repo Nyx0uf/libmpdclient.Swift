@@ -4,9 +4,14 @@ import Testing
 
 /// Tests for the queue, database, playlist and connection commands added for protocol completeness.
 struct ExtendedCommandTests {
-	/// Creates a client whose single connection greets with `greeting` and follows `script` after `binarylimit`.
-	private func client(_ script: [ScriptedTransport.Step], greeting: String = "OK MPD 0.24.0\n") -> (MPDClient, ScriptedTransport) {
-		let transport = ScriptedTransport(greeting: greeting, script: [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] + script)
+	/// Creates a client whose single connection greets with `greeting` and follows `script`, after `binarylimit` unless the server predates it.
+	private func client(
+		_ script: [ScriptedTransport.Step],
+		greeting: String = "OK MPD 0.24.0\n",
+		hasBinaryLimit: Bool = true
+	) -> (MPDClient, ScriptedTransport) {
+		let setup: [ScriptedTransport.Step] = hasBinaryLimit ? [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] : []
+		let transport = ScriptedTransport(greeting: greeting, script: setup + script)
 		return (MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in transport }, transport)
 	}
 
@@ -25,6 +30,40 @@ struct ExtendedCommandTests {
 		}
 		// MPD 0.22.0 predates `binarylimit`, so nothing at all reaches the server.
 		#expect(transport.sent.isEmpty)
+	}
+
+	/// Optional arguments are sent from the first MPD version that accepts them, and fail locally before.
+	@Test(arguments: VersionedCommand.all)
+	func checksArgumentVersions(_ command: VersionedCommand) async throws {
+		let (older, olderTransport) = client([], greeting: "OK MPD \(command.previous)\n")
+		let error = await #expect(throws: MPDError.self) {
+			try await command.run(older)
+		}
+		guard case let .unsupportedByServer(_, minimumVersion, _) = error else {
+			Issue.record("Unexpected error: \(String(describing: error))")
+			return
+		}
+
+		#expect(minimumVersion == command.minimum)
+		#expect(!olderTransport.sent.contains(command.request))
+
+		let (newer, newerTransport) = client(
+			[.init(request: command.request, reply: [command.reply])],
+			greeting: "OK MPD \(command.minimum)\n",
+			hasBinaryLimit: command.minimum >= MPDVersion(0, 22, 4)
+		)
+		try await command.run(newer)
+		#expect(newerTransport.sent.last == command.request)
+	}
+
+	/// An absolute `addid` position works on every supported server.
+	@Test func addsSongAtAbsolutePositionOnOldServers() async throws {
+		let (client, _) = client(
+			[.init(request: "addid \"a\" \"3\"\n", reply: ["Id: 7\nOK\n"])],
+			greeting: "OK MPD 0.21.0\n",
+			hasBinaryLimit: false
+		)
+		#expect(try await client.addSong("a", at: 3) == 7)
 	}
 
 	/// Songs added together keep their order, whatever the position.
@@ -164,4 +203,119 @@ struct ExtendedCommandTests {
 			MPDDecoderPlugin(name: "pcm")
 		])
 	}
+}
+
+/// A command with an optional argument, and the first server version that accepts it.
+struct VersionedCommand: Sendable, CustomTestStringConvertible {
+	/// The line the client sends.
+	let request: String
+
+	/// The first protocol version that accepts the argument.
+	let minimum: MPDVersion
+
+	/// The protocol version released just before `minimum`.
+	let previous: MPDVersion
+
+	/// The server's reply to `request`.
+	var reply = "OK\n"
+
+	/// Calls the client method under test.
+	let run: @Sendable (MPDClient) async throws -> Void
+
+	/// Names the test case after the request.
+	var testDescription: String {
+		request.trimmingCharacters(in: .newlines)
+	}
+
+	/// Commands whose positions, sort, window or range need more than MPD 0.21.
+	static let all: [VersionedCommand] = [
+		.init(request: "add \"a\" \"3\"\n", minimum: MPDVersion(0, 23, 3), previous: MPDVersion(0, 23, 1)) {
+			try await $0.add("a", at: 3)
+		},
+		.init(request: "add \"a\" \"+0\"\n", minimum: MPDVersion(0, 23, 3), previous: MPDVersion(0, 23, 1)) {
+			try await $0.add("a", at: .afterCurrent(0))
+		},
+		.init(
+			request: "command_list_ok_begin\nadd \"a\" \"3\"\nadd \"b\" \"4\"\ncommand_list_end\n",
+			minimum: MPDVersion(0, 23, 3),
+			previous: MPDVersion(0, 23, 1),
+			reply: "list_OK\nlist_OK\nOK\n"
+		) {
+			try await $0.add(["a", "b"], at: 3)
+		},
+		.init(request: "addid \"a\" \"+0\"\n", minimum: MPDVersion(0, 23), previous: MPDVersion(0, 22, 4), reply: "Id: 7\nOK\n") {
+			try await $0.addSong("a", at: .afterCurrent(0))
+		},
+		.init(request: "playlistadd \"Mix\" \"a\" \"0\"\n", minimum: MPDVersion(0, 23, 3), previous: MPDVersion(0, 23, 1)) {
+			try await $0.addToPlaylist("Mix", uri: "a", at: 0)
+		},
+		.init(request: "load \"Mix\" \"0:\" \"+0\"\n", minimum: MPDVersion(0, 23, 1), previous: MPDVersion(0, 23)) {
+			try await $0.loadPlaylist("Mix", at: .afterCurrent(0))
+		},
+		.init(request: "findadd \"(Album == \\\"One\\\")\" \"position\" \"3\"\n", minimum: MPDVersion(0, 23), previous: MPDVersion(0, 22, 4)) {
+			try await $0.findAdd(.tag(.album, .equal, "One"), at: 3)
+		},
+		.init(request: "findadd \"(Album == \\\"One\\\")\" \"position\" \"+0\"\n", minimum: MPDVersion(0, 23, 5), previous: MPDVersion(0, 23, 4)) {
+			try await $0.findAdd(.tag(.album, .equal, "One"), at: .afterCurrent(0))
+		},
+		.init(request: "searchadd \"(Album == \\\"One\\\")\" \"position\" \"-0\"\n", minimum: MPDVersion(0, 23, 5), previous: MPDVersion(0, 23, 4)) {
+			try await $0.searchAdd(.tag(.album, .equal, "One"), at: .beforeCurrent(0))
+		},
+		.init(
+			request: "searchaddpl \"Mix\" \"(Album == \\\"One\\\")\" \"position\" \"0\"\n",
+			minimum: MPDVersion(0, 23, 4),
+			previous: MPDVersion(0, 23, 3)
+		) {
+			try await $0.searchAddToPlaylist("Mix", .tag(.album, .equal, "One"), at: 0)
+		},
+		.init(
+			request: "findadd \"(Album == \\\"One\\\")\" \"sort\" \"Title\"\n",
+			minimum: MPDVersion(0, 22),
+			previous: MPDVersion(0, 21)
+		) {
+			try await $0.findAdd(.tag(.album, .equal, "One"), sort: MPDSort(.title))
+		},
+		.init(
+			request: "findadd \"(Album == \\\"One\\\")\" \"window\" \"0:5\"\n",
+			minimum: MPDVersion(0, 22),
+			previous: MPDVersion(0, 21)
+		) {
+			try await $0.findAdd(.tag(.album, .equal, "One"), window: 0..<5)
+		},
+		.init(
+			request: "searchadd \"(Album == \\\"One\\\")\" \"sort\" \"Title\"\n",
+			minimum: MPDVersion(0, 22),
+			previous: MPDVersion(0, 21)
+		) {
+			try await $0.searchAdd(.tag(.album, .equal, "One"), sort: MPDSort(.title))
+		},
+		.init(
+			request: "searchadd \"(Album == \\\"One\\\")\" \"window\" \"0:5\"\n",
+			minimum: MPDVersion(0, 22),
+			previous: MPDVersion(0, 21)
+		) {
+			try await $0.searchAdd(.tag(.album, .equal, "One"), window: 0..<5)
+		},
+		.init(
+			request: "searchaddpl \"Mix\" \"(Album == \\\"One\\\")\" \"sort\" \"Title\"\n",
+			minimum: MPDVersion(0, 22),
+			previous: MPDVersion(0, 21)
+		) {
+			try await $0.searchAddToPlaylist("Mix", .tag(.album, .equal, "One"), sort: MPDSort(.title))
+		},
+		.init(
+			request: "searchaddpl \"Mix\" \"(Album == \\\"One\\\")\" \"window\" \"0:5\"\n",
+			minimum: MPDVersion(0, 22),
+			previous: MPDVersion(0, 21)
+		) {
+			try await $0.searchAddToPlaylist("Mix", .tag(.album, .equal, "One"), window: 0..<5)
+		},
+		.init(
+			request: "listplaylist \"Mix\" \"1:3\"\n",
+			minimum: MPDVersion(0, 24),
+			previous: MPDVersion(0, 23, 5)
+		) {
+			_ = try await $0.playlistURIs("Mix", range: 1..<3)
+		}
+	]
 }
