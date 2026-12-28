@@ -23,6 +23,12 @@ struct StickerMountTests {
 		#expect(stickers == ["rating": "5", "note": "a=b", "empty": ""])
 	}
 
+	/// A sticker value may start with a combining mark, which Swift joins with the `=` into one character.
+	@Test func parsesStickerStartingWithCombiningMark() throws {
+		let stickers = try MPDStickerParser.stickers(from: response("sticker: note=\u{301}x\n"))
+		#expect(stickers == ["note": "\u{301}x"])
+	}
+
 	/// Find results pair each object line, whatever its key, with the following sticker.
 	@Test func parsesStickerMatches() throws {
 		let matches = try MPDStickerParser.matches(from: response("""

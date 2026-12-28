@@ -22,6 +22,11 @@ public actor MPDConnection {
 	/// Callers waiting for the connection, resumed in arrival order.
 	private var waiters: [CheckedContinuation<Void, Never>] = []
 
+	/// The number of requests waiting for the connection.
+	var waitingCount: Int {
+		waiters.count
+	}
+
 	/// Whether the connection has been closed and can no longer be used.
 	public private(set) var isClosed = false
 
@@ -37,6 +42,12 @@ public actor MPDConnection {
 	/// that, and the replacement connection then fails because the server is gone.
 	private(set) var closedByServerBeforeReply = false
 
+	/// Whether cancelling the caller of one request closed the connection.
+	///
+	/// Only that caller, which gets a `CancellationError`, had sent anything. Every other request that
+	/// fails with `MPDError.connectionClosed` was still waiting its turn, so it is safe to send on a new connection.
+	private(set) var closedByCancellation = false
+
 	/// Bytes of the current exchange's reply received so far.
 	private var replyByteCount = 0
 
@@ -47,9 +58,13 @@ public actor MPDConnection {
 		self.serverVersion = serverVersion
 	}
 
-	/// Connects to a server over the network and reads its greeting.
+	/// Connects to a server over the network and reads its greeting, both within `timeout`.
 	public static func connect(to endpoint: MPDEndpoint, timeout: Duration = .seconds(10)) async throws -> MPDConnection {
-		try await open(transport: NetworkTransport.connect(to: endpoint, timeout: timeout))
+		let deadline = ContinuousClock.now + timeout
+		let transport = try await NetworkTransport.connect(to: endpoint, timeout: timeout)
+		return try await transport.withDeadline(deadline) {
+			try await open(transport: transport)
+		}
 	}
 
 	/// Reads the greeting from an already connected transport.
@@ -208,6 +223,11 @@ public actor MPDConnection {
 			let wasClosed = isClosed
 			close()
 			if Task.isCancelled {
+				if !wasClosed {
+					closedByCancellation = true
+					// The transport ended because of the cancellation, not because of the server.
+					closedByServerBeforeReply = false
+				}
 				throw CancellationError()
 			}
 			throw wasClosed ? MPDError.connectionClosed : error

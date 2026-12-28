@@ -37,9 +37,9 @@ final class ScriptedTransport: MPDTransport {
 	/// The scripted server state.
 	private let state: Mutex<State>
 
-	/// Creates a transport that greets with `greeting` and then follows `script`.
+	/// Creates a transport that greets with `greeting`, or stays silent when it is empty, and then follows `script`.
 	init(greeting: String = "OK MPD 0.24.0\n", script: [Step] = []) {
-		state = Mutex(State(inbox: [Data(greeting.utf8)], script: script))
+		state = Mutex(State(inbox: greeting.isEmpty ? [] : [Data(greeting.utf8)], script: script))
 	}
 
 	/// The requests sent so far.
@@ -76,18 +76,22 @@ final class ScriptedTransport: MPDTransport {
 		}
 	}
 
-	/// Returns the next queued chunk, waiting for one if needed.
+	/// Returns the next queued chunk, waiting for one if needed; cancellation closes the transport, as in `NetworkTransport`.
 	func receive() async throws -> Data {
-		try await withCheckedThrowingContinuation { continuation in
-			state.withLock { state in
-				if !state.inbox.isEmpty {
-					continuation.resume(returning: state.inbox.removeFirst())
-				} else if state.isClosed {
-					continuation.resume(returning: Data())
-				} else {
-					state.waiter = continuation
+		try await withTaskCancellationHandler {
+			try await withCheckedThrowingContinuation { continuation in
+				state.withLock { state in
+					if !state.inbox.isEmpty {
+						continuation.resume(returning: state.inbox.removeFirst())
+					} else if state.isClosed {
+						continuation.resume(returning: Data())
+					} else {
+						state.waiter = continuation
+					}
 				}
 			}
+		} onCancel: {
+			close()
 		}
 	}
 

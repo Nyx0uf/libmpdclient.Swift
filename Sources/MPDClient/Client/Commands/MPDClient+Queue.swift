@@ -94,12 +94,16 @@ extension MPDClient {
 	///
 	/// Large lists are sent in several command lists to stay below the server's command list size limit;
 	/// if one fails, the songs of earlier lists stay in the queue. Any position needs MPD 0.23.3 or later.
+	/// At an absolute position or after the current song, the last item is sent first.
 	public func add(_ uris: [String], at position: MPDQueuePosition? = nil) async throws {
 		if position != nil {
 			try await require(MPDVersion(0, 23, 3), for: "add with a position")
 		}
-		try await executeBatched(uris.enumerated().map { index, uri in
-			MPDCommand("add", arguments: [uri] + (position.map { [$0.advanced(by: index).argument] } ?? []))
+		// A directory adds an unknown number of songs, so instead of advancing the position,
+		// insert every item at the same one, starting with the last where that pushes earlier insertions back.
+		let isReversed = position?.pushesBackInsertions == true
+		try await executeBatched((isReversed ? uris.reversed() : uris).map { uri in
+			MPDCommand("add", arguments: [uri] + (position.map { [$0.argument] } ?? []))
 		})
 	}
 

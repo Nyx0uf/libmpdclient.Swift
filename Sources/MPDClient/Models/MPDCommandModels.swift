@@ -41,19 +41,14 @@ public enum MPDQueuePosition: Sendable, Hashable, ExpressibleByIntegerLiteral {
 		}
 	}
 
-	/// The position of the `index`-th song of a batch inserted at this position, keeping the batch in order.
-	func advanced(by index: Int) -> MPDQueuePosition {
-		switch self {
-			case let .position(position):
-				.position(position + index)
-
-			case let .afterCurrent(offset):
-				.afterCurrent(offset + index)
-
-			case .beforeCurrent:
-				// Each song lands right before the current song, so after the previous one.
-				self
+	/// Whether inserting here again pushes what was inserted before further back.
+	///
+	/// Positions before the current song follow it instead, so each insertion lands after the previous one.
+	var pushesBackInsertions: Bool {
+		if case .beforeCurrent = self {
+			return false
 		}
+		return true
 	}
 }
 

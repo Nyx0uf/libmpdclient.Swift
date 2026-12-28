@@ -44,9 +44,10 @@ extension MPDClient {
 		try await run("previous")
 	}
 
-	/// Seeks within the current song to an absolute time in seconds.
+	/// Seeks within the current song to an absolute time in seconds; negative times mean the start.
 	public func seek(to seconds: TimeInterval) async throws {
-		try await run("seekcur", Self.format(seconds))
+		// The server reads a signed time as relative to the current position.
+		try await run("seekcur", Self.format(max(seconds, 0)))
 	}
 
 	/// Seeks within the current song by a relative offset in seconds.

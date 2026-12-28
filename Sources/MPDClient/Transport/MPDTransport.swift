@@ -20,6 +20,45 @@ public protocol MPDTransport: Sendable {
 	func close()
 }
 
+/// Time limits for exchanges on a transport.
+extension MPDTransport {
+	/// Runs `body`, closing the transport and throwing `MPDError.timedOut` if it has not finished by `deadline`.
+	func withDeadline<Result: Sendable>(_ deadline: ContinuousClock.Instant, _ body: () async throws -> Result) async throws -> Result {
+		// Whichever side claims the outcome first decides it, so a finished body never returns a closed transport.
+		let isDecided = Mutex(false)
+		/// Claims the outcome, returning `false` when the other side already did.
+		let claim: @Sendable () -> Bool = {
+			isDecided.withLock { isDecided in
+				defer {
+					isDecided = true
+				}
+				return !isDecided
+			}
+		}
+		return try await withThrowingTaskGroup(of: Void.self) { group in
+			group.addTask {
+				try await Task.sleep(until: deadline, clock: .continuous)
+				if claim() {
+					close()
+				}
+			}
+			defer {
+				group.cancelAll()
+			}
+			do {
+				let result = try await body()
+				guard claim() else {
+					throw MPDError.timedOut
+				}
+
+				return result
+			} catch {
+				throw claim() ? error : MPDError.timedOut
+			}
+		}
+	}
+}
+
 /// Where an MPD server listens.
 public enum MPDEndpoint: Sendable, Hashable, CustomStringConvertible {
 	/// A host name or IP address and TCP port.
@@ -78,6 +117,11 @@ public final class NetworkTransport: MPDTransport {
 	/// Wraps a connection that has not been started.
 	private init(connection: NWConnection) {
 		self.connection = connection
+	}
+
+	/// Cancels the connection, which Network.framework otherwise keeps open after the last reference is gone.
+	deinit {
+		connection.cancel()
 	}
 
 	/// How long a TCP connection stays silent before keepalive probes start, in seconds.

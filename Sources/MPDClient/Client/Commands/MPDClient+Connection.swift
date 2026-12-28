@@ -11,13 +11,18 @@ extension MPDClient {
 
 	/// Shuts the server down, then closes this client's connection.
 	///
-	/// The server closes every connection without replying, so a closed connection counts as success.
+	/// The server closes every connection without replying, so that counts as success.
 	public func killServer() async throws {
+		// An idle connection the server already closed looks the same as a successful `kill`, so replace it first.
+		try await ping()
 		let connection = try await connect()
 		do {
 			_ = try await connection.execute(MPDCommand("kill"))
 		} catch MPDError.connectionClosed {
-			// Expected: the server exits without answering.
+			// Expected when the server exits without answering; otherwise `kill` was never sent.
+			guard await connection.closedByServerBeforeReply else {
+				throw MPDError.connectionClosed
+			}
 		}
 		await disconnect()
 	}
@@ -35,7 +40,8 @@ extension MPDClient {
 
 	/// Limits song responses to `tags`, or restores every tag with `nil`.
 	///
-	/// The choice is kept for later reconnections.
+	/// The choice is kept for later reconnections. When the server does not know one of the tags,
+	/// it rejects the call and the previous choice stays in effect.
 	public func setTagTypes(_ tags: Set<MPDTag>?) async throws {
 		try await executeList(tags.map(Self.tagTypeCommands) ?? [MPDCommand("tagtypes", "all")])
 		session.tagTypes = tags

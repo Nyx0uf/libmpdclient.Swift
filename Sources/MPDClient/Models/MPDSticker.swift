@@ -127,12 +127,13 @@ enum MPDStickerParser {
 		return matches
 	}
 
-	/// Splits `name=value` at the first `=`; a missing `=` gives an empty value.
+	/// Splits `name=value` at the first `=`, even when a combining mark follows it; a missing `=` gives an empty value.
 	private static func split(_ text: String) -> (name: String, value: String) {
-		guard let equals = text.firstIndex(of: "=") else {
+		let scalars = text.unicodeScalars
+		guard let equals = scalars.firstIndex(of: "=") else {
 			return (text, "")
 		}
 
-		return (String(text[..<equals]), String(text[text.index(after: equals)...]))
+		return (String(scalars[..<equals]), String(scalars[scalars.index(after: equals)...]))
 	}
 }

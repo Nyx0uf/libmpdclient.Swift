@@ -101,11 +101,13 @@ struct MPDResponseParser {
 
 			return .ack(ack)
 		}
-		guard let separator = line.range(of: ": ") else {
+		// Compare scalars: a value that starts with a combining mark forms one `Character` with the separator's space.
+		let scalars = line.unicodeScalars
+		guard let separator = scalars.firstRange(of: ": ".unicodeScalars) else {
 			throw .malformedResponse(line)
 		}
 
-		let pair = MPDPair(key: String(line[..<separator.lowerBound]), value: String(line[separator.upperBound...]))
+		let pair = MPDPair(key: String(scalars[..<separator.lowerBound]), value: String(scalars[separator.upperBound...]))
 		if pair.key == "binary" {
 			guard let count = Int(pair.value), count >= 0 else {
 				throw .malformedResponse(line)

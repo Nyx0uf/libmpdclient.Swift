@@ -5,7 +5,8 @@ import Foundation
 /// Commands share one connection. When the connection fails, the failing call
 /// throws and the next call opens a new connection. A command is sent again only
 /// when the server closed an idle connection without reading it, so a command with
-/// side effects runs at most once.
+/// side effects runs at most once. Cancelling a command that is waiting for its reply
+/// also closes the connection; commands waiting behind it move to a new one.
 ///
 /// Settings that the server keeps per connection (partition, tag types and protocol
 /// features) are remembered and applied again to every new connection.
@@ -20,7 +21,7 @@ public actor MPDClient {
 		/// The password sent after connecting, if the server requires one.
 		public var password: String?
 
-		/// How long to wait for a connection to open.
+		/// How long to wait for a connection to open, including the server's greeting, the password and the settings.
 		public var connectionTimeout: Duration
 
 		/// The binary chunk size requested with `binarylimit`, in bytes, or `nil` for the server default.
@@ -34,6 +35,7 @@ public actor MPDClient {
 		/// The tags the server includes in song responses, or `nil` for every tag.
 		///
 		/// Requesting only the tags an app shows makes large listings smaller and faster.
+		/// Tags the server does not know, such as those of a newer MPD, are left out.
 		public var tagTypes: Set<MPDTag>?
 
 		/// The protocol features to enable after connecting (MPD 0.24 or later), or `nil` for the server defaults.
@@ -275,22 +277,30 @@ public actor MPDClient {
 
 	/// Runs an exchange on the shared connection, once more on a new connection if the server
 	/// closed the old one without reading the request.
+	///
+	/// An exchange that never started, because another caller's cancellation closed the connection first,
+	/// moves to a new connection as often as needed, unless `disconnect()` was called meanwhile.
 	private func withReconnection<Result: Sendable>(_ exchange: (MPDConnection) async throws -> Result) async throws -> Result {
-		let connection = try await connect()
-		do {
-			return try await exchange(connection)
-		} catch {
-			await discardIfClosed(connection)
-			guard case MPDError.connectionClosed = error, await connection.closedByServerBeforeReply else {
-				throw error
+		let generation = connectionGeneration
+		var mayResend = true
+		while true {
+			let connection = try await connect()
+			do {
+				return try await exchange(connection)
+			} catch {
+				await discardIfClosed(connection)
+				guard case MPDError.connectionClosed = error else {
+					throw error
+				}
+
+				if await connection.closedByCancellation, connectionGeneration == generation {
+					try Task.checkCancellation()
+				} else if mayResend, await connection.closedByServerBeforeReply {
+					mayResend = false
+				} else {
+					throw error
+				}
 			}
-		}
-		let replacement = try await connect()
-		do {
-			return try await exchange(replacement)
-		} catch {
-			await discardIfClosed(replacement)
-			throw error
 		}
 	}
 
@@ -335,14 +345,26 @@ public actor MPDClient {
 		try await serverVersion >= version
 	}
 
-	/// Opens and prepares a connection: authenticates, applies the binary chunk size and the session settings.
+	/// Opens and prepares a connection within the configured timeout.
 	@concurrent
 	private static func open(
 		_ configuration: Configuration,
 		session: Session,
 		makeTransport: @Sendable (Configuration) async throws -> any MPDTransport
 	) async throws -> MPDConnection {
-		let connection = try await MPDConnection.open(transport: makeTransport(configuration))
+		let deadline = ContinuousClock.now + configuration.connectionTimeout
+		let transport = try await makeTransport(configuration)
+		return try await transport.withDeadline(deadline) {
+			try await prepare(MPDConnection.open(transport: transport), configuration, session: session)
+		}
+	}
+
+	/// Authenticates a new connection, then applies the binary chunk size and the session settings.
+	private static func prepare(
+		_ connection: MPDConnection,
+		_ configuration: Configuration,
+		session: Session
+	) async throws -> MPDConnection {
 		do {
 			if let password = configuration.password, !password.isEmpty {
 				_ = try await connection.execute(MPDCommand("password", password))
@@ -354,7 +376,7 @@ public actor MPDClient {
 				_ = try await connection.execute(MPDCommand("partition", partition))
 			}
 			if let tagTypes = session.tagTypes {
-				_ = try await connection.executeList(Self.tagTypeCommands(tagTypes))
+				try await applyTagTypes(tagTypes, to: connection)
 			}
 			if let features = session.protocolFeatures, connection.serverVersion >= MPDVersion(0, 24) {
 				_ = try await connection.executeList(Self.protocolFeatureCommands(features))
@@ -366,10 +388,29 @@ public actor MPDClient {
 		}
 	}
 
+	/// Restricts song responses on a new connection to `tags`, leaving out those the server does not know.
+	private static func applyTagTypes(_ tags: Set<MPDTag>, to connection: MPDConnection) async throws {
+		do {
+			_ = try await connection.executeList(tagTypeCommands(tags))
+		} catch let MPDError.server(ack) where ack.code == .argument {
+			// A new connection has every tag enabled, so `tagtypes` lists all that the server knows.
+			let known = try await connection.execute(MPDCommand("tagtypes")).values(for: "tagtype").map(MPDTag.init)
+			_ = try await connection.executeList(tagTypeCommands(tags.intersection(known)))
+		}
+	}
+
 	/// The commands that restrict song responses to `tags`.
+	///
+	/// The server rejects `enable` as a whole when it does not know one of the tags. Enabling them once before
+	/// `clear` makes the list fail before it changes anything, instead of leaving every tag disabled.
 	static func tagTypeCommands(_ tags: Set<MPDTag>) -> [MPDCommand] {
-		let names = tags.map(\.rawValue).sorted()
-		return [MPDCommand("tagtypes", "clear")] + (names.isEmpty ? [] : [MPDCommand("tagtypes", arguments: ["enable"] + names)])
+		let clear = MPDCommand("tagtypes", "clear")
+		guard !tags.isEmpty else {
+			return [clear]
+		}
+
+		let enable = MPDCommand("tagtypes", arguments: ["enable"] + tags.map(\.rawValue).sorted())
+		return [enable, clear, enable]
 	}
 
 	/// The commands that enable exactly `features`.

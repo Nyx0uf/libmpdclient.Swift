@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `searchPlaylist(_:_:window:)` sends the `window` keyword; every search with a window was rejected by the server.
+- Text with a combining mark right after a quote, a backslash, `: ` or a sticker's `=` is escaped and parsed correctly. A tag value starting with one closed the connection.
+- `Configuration.connectionTimeout` and the timeout of `MPDConnection.connect(to:timeout:)` also cover the server's greeting; for `MPDClient` they cover the password and connection settings too. A server that accepted the connection but never answered blocked every command.
+- Cancelling a command in the middle of its reply no longer fails the commands waiting behind it; they are sent on a new connection.
+- `add([uris], at:)` keeps the order when the list contains directories.
+- `killServer()` replaces a connection closed by the idle timeout first, instead of reporting success without sending `kill`.
+- Tags the server does not know no longer make every connection fail when they are in `Configuration.tagTypes`, and no longer disable every tag when passed to `setTagTypes(_:)`.
+- Dropping an `MPDClient` or `MPDConnection` without closing it closes its network connection.
+- `seek(to:)` with a negative time seeks to the start instead of backwards from the current position.
+
 ## 2026.2.1 (2026-12-28)
 
 - Correct the minimum MPD versions for positions, so older servers get `MPDError.unsupportedByServer` instead of an `ACK`: 0.23.3 for `add` (absolute positions included) and `addToPlaylist`, 0.23.4 for `searchAddToPlaylist`, and 0.23.5 for `findAdd` and `searchAdd` relative to the current song.

@@ -36,7 +36,7 @@ extension MPDClient {
 	/// Returns the songs of a stored playlist that match a filter, ignoring case (MPD 0.24 or later).
 	public func searchPlaylist(_ name: String, _ filter: MPDFilter, window: Range<Int>? = nil) async throws -> [MPDSong] {
 		try await require(MPDVersion(0, 24), for: "searchplaylist")
-		let arguments = [name, filter.expression] + (window.map { [MPDRangeArgument.format($0)] } ?? [])
+		let arguments = [name, filter.expression] + (window.map { ["window", MPDRangeArgument.format($0)] } ?? [])
 		return try await MPDSong.list(from: execute(MPDCommand("searchplaylist", arguments: arguments)))
 	}
 

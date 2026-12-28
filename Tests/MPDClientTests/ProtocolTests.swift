@@ -10,6 +10,21 @@ struct ProtocolTests {
 		#expect(try command.encoded() == #"add "Café \"Live\" \\ Mix.flac""# + "\n")
 	}
 
+	/// A combining mark after a quote or backslash does not hide it from escaping.
+	@Test func quotesBeforeCombiningMarks() {
+		let quoted = MPDCommand.quote("a\"\u{301}\\\u{301}")
+		#expect(Array(quoted.unicodeScalars) == Array("\"a\\\"\u{301}\\\\\u{301}\"".unicodeScalars))
+	}
+
+	/// A value may start with a combining mark, which Swift joins with the separator's space into one character.
+	@Test(arguments: ["\u{301}abc", "\u{FE0F}abc", "\u{200D}abc"])
+	func parsesValuesStartingWithCombiningMarks(_ value: String) throws {
+		var parser = MPDResponseParser()
+		parser.append(Data("Title: \(value)\nOK\n".utf8))
+		#expect(try parser.next() == .pair(MPDPair(key: "Title", value: value)))
+		#expect(try parser.next() == .ok)
+	}
+
 	/// Line breaks would split a command, so they are rejected.
 	@Test func rejectsLineBreaks() {
 		#expect(throws: MPDError.self) {

@@ -37,16 +37,18 @@ public struct MPDCommand: Sendable, Hashable, CustomStringConvertible {
 	}
 
 	/// Wraps a value in double quotes, escaping backslashes and double quotes as the protocol requires.
+	///
+	/// Works on Unicode scalars: a quote followed by a combining mark is a single `Character` that does not equal `"`.
 	public static func quote(_ value: String) -> String {
-		var result = "\""
-		for character in value {
-			if character == "\\" || character == "\"" {
+		var result = "\"".unicodeScalars
+		for scalar in value.unicodeScalars {
+			if scalar == "\\" || scalar == "\"" {
 				result.append("\\")
 			}
-			result.append(character)
+			result.append(scalar)
 		}
 		result.append("\"")
-		return result
+		return String(result)
 	}
 }
 

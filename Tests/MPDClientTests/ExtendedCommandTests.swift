@@ -66,18 +66,18 @@ struct ExtendedCommandTests {
 		#expect(try await client.addSong("a", at: 3) == 7)
 	}
 
-	/// Songs added together keep their order, whatever the position.
+	/// Items added together keep their order, whatever the position and however many songs a directory adds.
 	@Test func addsBatchesInOrder() async throws {
 		let (client, _) = client([
 			.init(
-				request: "command_list_ok_begin\nadd \"a\" \"+0\"\nadd \"b\" \"+1\"\ncommand_list_end\n",
+				request: "command_list_ok_begin\nadd \"b\" \"+0\"\nadd \"a\" \"+0\"\ncommand_list_end\n",
 				reply: ["list_OK\nlist_OK\nOK\n"]
 			),
 			.init(
 				request: "command_list_ok_begin\nadd \"a\" \"-0\"\nadd \"b\" \"-0\"\ncommand_list_end\n",
 				reply: ["list_OK\nlist_OK\nOK\n"]
 			),
-			.init(request: "command_list_ok_begin\nadd \"a\" \"3\"\nadd \"b\" \"4\"\ncommand_list_end\n", reply: ["list_OK\nlist_OK\nOK\n"])
+			.init(request: "command_list_ok_begin\nadd \"b\" \"3\"\nadd \"a\" \"3\"\ncommand_list_end\n", reply: ["list_OK\nlist_OK\nOK\n"])
 		])
 		try await client.add(["a", "b"], at: .afterCurrent(0))
 		try await client.add(["a", "b"], at: .beforeCurrent(0))
@@ -109,8 +109,8 @@ struct ExtendedCommandTests {
 		let transport = ScriptedTransport(script: [
 			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
 			.init(
-				request: "command_list_ok_begin\ntagtypes \"clear\"\ntagtypes \"enable\" \"Artist\" \"Title\"\ncommand_list_end\n",
-				reply: ["list_OK\nlist_OK\nOK\n"]
+				request: Self.tagTypesRequest("Artist", "Title"),
+				reply: ["list_OK\nlist_OK\nlist_OK\nOK\n"]
 			),
 			.init(
 				request: "command_list_ok_begin\nprotocol \"clear\"\nprotocol \"enable\" \"hide_playlists_in_root\"\ncommand_list_end\n",
@@ -126,6 +126,57 @@ struct ExtendedCommandTests {
 		let client = MPDClient(configuration: configuration) { _ in transport }
 		try await client.setTagTypes(nil)
 		#expect(await client.session.tagTypes == nil)
+	}
+
+	/// The command list that restricts song responses to `names`.
+	private static func tagTypesRequest(_ names: String...) -> String {
+		let enable = "tagtypes \"enable\"" + names.map { " \"\($0)\"" }.joined() + "\n"
+		return "command_list_ok_begin\n" + enable + "tagtypes \"clear\"\n" + enable + "command_list_end\n"
+	}
+
+	/// Configured tags the server does not know are left out instead of failing every connection.
+	@Test func leavesOutUnknownConfiguredTagTypes() async throws {
+		let transport = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(request: Self.tagTypesRequest("DiscSubtitle", "Title"), reply: ["ACK [2@0] {tagtypes} Unknown tag type\n"]),
+			.init(request: "tagtypes\n", reply: ["tagtype: Artist\ntagtype: Title\nOK\n"]),
+			.init(request: Self.tagTypesRequest("Title"), reply: ["list_OK\nlist_OK\nlist_OK\nOK\n"]),
+			.init(request: "ping\n", reply: ["OK\n"])
+		])
+		let configuration = MPDClient.Configuration(endpoint: .host("test"), tagTypes: [.title, .discSubtitle])
+		let client = MPDClient(configuration: configuration) { _ in transport }
+		try await client.ping()
+		#expect(transport.sent.last == "ping\n")
+	}
+
+	/// Unknown tags are rejected by the first command of the list, before `clear` can disable every tag.
+	@Test func rejectsUnknownTagTypesBeforeClearing() async throws {
+		let (client, _) = client([
+			.init(request: Self.tagTypesRequest("DiscSubtitle", "Title"), reply: ["ACK [2@0] {tagtypes} Unknown tag type\n"])
+		])
+		await #expect(throws: MPDError.self) {
+			try await client.setTagTypes([.title, .discSubtitle])
+		}
+		#expect(await client.session.tagTypes == nil)
+	}
+
+	/// The window of a stored playlist search follows the `window` keyword.
+	@Test func searchesPlaylistWindow() async throws {
+		let (client, _) = client([
+			.init(request: "searchplaylist \"Mix\" \"(base \\\"A\\\")\" \"window\" \"0:2\"\n", reply: ["file: A/1.flac\nOK\n"])
+		])
+		#expect(try await client.searchPlaylist("Mix", .base("A"), window: 0..<2).map(\.uri) == ["A/1.flac"])
+	}
+
+	/// A negative absolute time seeks to the start, since the server would read the sign as a relative seek.
+	@Test func clampsNegativeSeekTimes() async throws {
+		let (client, transport) = client([
+			.init(request: "seekcur \"0\"\n", reply: ["OK\n"]),
+			.init(request: "seekcur \"-1.5\"\n", reply: ["OK\n"])
+		])
+		try await client.seek(to: -1.5)
+		try await client.seek(by: -1.5)
+		#expect(transport.sent.count == 3)
 	}
 
 	/// Playlist loading, saving and range commands use the documented argument order.
@@ -236,7 +287,7 @@ struct VersionedCommand: Sendable, CustomTestStringConvertible {
 			try await $0.add("a", at: .afterCurrent(0))
 		},
 		.init(
-			request: "command_list_ok_begin\nadd \"a\" \"3\"\nadd \"b\" \"4\"\ncommand_list_end\n",
+			request: "command_list_ok_begin\nadd \"b\" \"3\"\nadd \"a\" \"3\"\ncommand_list_end\n",
 			minimum: MPDVersion(0, 23, 3),
 			previous: MPDVersion(0, 23, 1),
 			reply: "list_OK\nlist_OK\nOK\n"
