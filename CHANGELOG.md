@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.2.2 (2026-12-28)
+
 - `searchPlaylist(_:_:window:)` sends the `window` keyword; every search with a window was rejected by the server.
 - Text with a combining mark right after a quote, a backslash, `: ` or a sticker's `=` is escaped and parsed correctly. A tag value starting with one closed the connection.
 - `Configuration.connectionTimeout` and the timeout of `MPDConnection.connect(to:timeout:)` also cover the server's greeting; for `MPDClient` they cover the password and connection settings too. A server that accepted the connection but never answered blocked every command.

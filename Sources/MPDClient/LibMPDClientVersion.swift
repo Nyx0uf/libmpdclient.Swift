@@ -7,7 +7,7 @@ public enum LibMPDClientVersion {
 	/// Release number within `year`, starting at 1.
 	public static let release = 2
 	/// Bug-fix number within `year.release`, starting at 0.
-	public static let patch = 1
+	public static let patch = 2
 
 	/// Display form: `YEAR.RELEASE`, followed by `.PATCH` only for bug-fix releases.
 	public static var string: String {
