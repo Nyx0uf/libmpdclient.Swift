@@ -216,6 +216,21 @@ struct ExtendedCommandTests {
 		#expect(try await client.albumArt(for: "a.flac") == Data("abcdef".utf8))
 	}
 
+	/// A comment named `binary` is text, alone or in a command list, and does not affect later binary replies.
+	@Test func readsCommentNamedBinary() async throws {
+		let (client, _) = scriptedClient([
+			.init(request: "readcomments \"a.flac\"\n", reply: ["binary: 4\nTITLE: One\nOK\n"]),
+			.init(
+				request: "command_list_ok_begin\nreadcomments \"a.flac\"\nalbumart \"a.flac\" \"0\"\ncommand_list_end\n",
+				reply: ["binary: yes\nlist_OK\nsize: 3\nbinary: 3\nabc\nlist_OK\nOK\n"]
+			)
+		])
+		#expect(try await client.comments(for: "a.flac") == ["binary": "4", "TITLE": "One"])
+		let responses = try await client.executeList([MPDCommand("readcomments", "a.flac"), MPDCommand("albumart", "a.flac", "0")])
+		#expect(responses[0].value(for: "binary") == "yes")
+		#expect(responses[1].binary == Data("abc".utf8))
+	}
+
 	/// Missing cover art is `nil`, whether the server rejects the request or answers without a picture.
 	@Test func returnsNilWithoutCoverArt() async throws {
 		let (client, _) = scriptedClient([

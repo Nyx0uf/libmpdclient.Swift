@@ -20,6 +20,8 @@
 - Arguments may contain any separator except a line feed, and the error for a line feed no longer repeats the argument, which could be a password.
 - `MPDFilter.and([])` matches every song, including those without tags.
 - A command that joined a connection attempt abandoned by `disconnect()` fails instead of briefly using that connection.
+- `comments(for:)` reads a comment named `binary` as text instead of failing.
+- `MPDSong` values whose URIs differ only in how an accent is encoded are no longer equal, since they are different files.
 - The documentation of `comments(for:)` says that only the last value of a repeated name is returned.
 
 ## 2026.2.1 (2026-12-28)

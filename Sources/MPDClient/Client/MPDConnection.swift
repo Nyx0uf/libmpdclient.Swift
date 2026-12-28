@@ -103,7 +103,7 @@ public actor MPDConnection {
 		let line = try command.encoded()
 		return try await exclusively {
 			try await send(Data(line.utf8))
-			let (response, terminator) = try await readResponse()
+			let (response, terminator) = try await readResponse(to: command)
 			guard terminator == .ok else {
 				throw MPDError.malformedResponse("Unexpected list_OK outside a command list")
 			}
@@ -132,8 +132,8 @@ public actor MPDConnection {
 			try await send(Data(text.utf8))
 			var responses: [MPDResponse] = []
 			responses.reserveCapacity(commands.count)
-			for _ in commands {
-				let (response, terminator) = try await readResponse()
+			for command in commands {
+				let (response, terminator) = try await readResponse(to: command)
 				guard terminator == .listOK else {
 					throw MPDError.malformedResponse("Command list ended after \(responses.count) of \(commands.count) responses")
 				}
@@ -168,8 +168,10 @@ public actor MPDConnection {
 		case listOK
 	}
 
-	/// Reads pairs and binary data until the response terminator.
-	private func readResponse() async throws -> (MPDResponse, Terminator) {
+	/// Reads pairs and binary data until the terminator of the response to `command`, or of a command list when it is `nil`.
+	private func readResponse(to command: MPDCommand? = nil) async throws -> (MPDResponse, Terminator) {
+		// `readcomments` sends whatever names the file contains, and `binary` may be one of them.
+		parser.readsBinary = command?.name != "readcomments"
 		var response = MPDResponse()
 		while true {
 			while let event = try parser.next() {

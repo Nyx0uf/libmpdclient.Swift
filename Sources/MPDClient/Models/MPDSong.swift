@@ -29,10 +29,42 @@ public struct MPDAudioFormat: Sendable, Hashable, CustomStringConvertible {
 	}
 }
 
+/// A string compared by its bytes, unlike `String`, which treats canonically equivalent texts as equal.
+private struct ExactString: Sendable, Hashable {
+	/// The text.
+	var value: String
+
+	/// Whether both texts have the same UTF-8 bytes.
+	static func == (lhs: ExactString, rhs: ExactString) -> Bool {
+		lhs.value.utf8.elementsEqual(rhs.value.utf8)
+	}
+
+	/// Hashes the UTF-8 bytes.
+	func hash(into hasher: inout Hasher) {
+		var value = value
+		value.withUTF8 { bytes in
+			hasher.combine(bytes.count)
+			hasher.combine(bytes: UnsafeRawBufferPointer(bytes))
+		}
+	}
+}
+
 /// A song from the database, a stored playlist or the queue.
 public struct MPDSong: Sendable, Hashable, Identifiable {
 	/// The song URI, relative to the music directory or a remote URL.
-	public var uri: String
+	///
+	/// Songs compare it byte by byte, as the server does: two files may differ only in how an accent is encoded.
+	public var uri: String {
+		get {
+			exactURI.value
+		}
+		set {
+			exactURI.value = newValue
+		}
+	}
+
+	/// The storage of ``uri``, which keeps the synthesized comparison of songs exact.
+	private var exactURI: ExactString
 
 	/// The tag values by tag; multi-valued tags keep every value in order.
 	public var tags: [MPDTag: [String]]
@@ -71,7 +103,7 @@ public struct MPDSong: Sendable, Hashable, Identifiable {
 
 	/// Creates a song with the given URI and tags.
 	public init(uri: String, tags: [MPDTag: [String]] = [:]) {
-		self.uri = uri
+		exactURI = ExactString(value: uri)
 		self.tags = tags
 	}
 

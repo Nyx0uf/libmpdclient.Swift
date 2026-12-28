@@ -32,6 +32,9 @@ struct MPDResponseParser {
 	/// The length of the binary payload expected next, set by a `binary: N` pair.
 	private var pendingBinaryCount: Int?
 
+	/// Whether a `binary: N` pair announces a payload; `false` for responses whose keys come from song files.
+	var readsBinary = true
+
 	/// Creates an empty parser.
 	init() {}
 
@@ -83,11 +86,11 @@ struct MPDResponseParser {
 			return nil
 		}
 
-		return try Self.event(for: line, pendingBinaryCount: &pendingBinaryCount)
+		return try event(for: line)
 	}
 
 	/// Classifies one text line, arming the binary reader when it announces a payload.
-	private static func event(for line: String, pendingBinaryCount: inout Int?) throws(MPDError) -> Event {
+	private mutating func event(for line: String) throws(MPDError) -> Event {
 		if line == "OK" {
 			return .ok
 		}
@@ -108,7 +111,7 @@ struct MPDResponseParser {
 		}
 
 		let pair = MPDPair(key: String(scalars[..<separator.lowerBound]), value: String(scalars[separator.upperBound...]))
-		if pair.key == "binary" {
+		if readsBinary, pair.key == "binary" {
 			guard let count = Int(pair.value), count >= 0 else {
 				throw .malformedResponse(line)
 			}

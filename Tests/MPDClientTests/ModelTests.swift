@@ -92,6 +92,17 @@ struct ModelTests {
 		#expect(songs[1].rangeEnd == nil)
 	}
 
+	/// Files whose names differ only in how an accent is encoded are different songs.
+	@Test func distinguishesEquivalentURIs() {
+		let composed = MPDSong(uri: "\u{E9}.flac")
+		let decomposed = MPDSong(uri: "e\u{301}.flac")
+		#expect(composed != decomposed)
+		#expect(Set([composed, decomposed, composed]).count == 2)
+		var renamed = decomposed
+		renamed.uri = composed.uri
+		#expect(renamed == composed)
+	}
+
 	/// Directory listings mix songs, directories and playlists.
 	@Test func parsesDirectoryListing() throws {
 		let entries = try MPDDirectoryEntry.list(from: response("""

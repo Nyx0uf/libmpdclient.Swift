@@ -125,7 +125,7 @@ In the iOS Simulator, prefix each variable with `TEST_RUNNER_` and run
 
 Releases use calendar versions, `YEAR.RELEASE` (tagged `YEAR.RELEASE.PATCH`), exposed as `LibMPDClientVersion`.
 `Scripts/release.sh` moves `## Unreleased` in the changelog to a dated heading, updates the constant, commits and
-tags locally; it never pushes. `--patch` releases a bug fix and `--dry-run` shows the next version.
+tags locally; it never pushes, and a release that fails partway is undone. `--patch` releases a bug fix and `--dry-run` shows the next version.
 
 ## License
 

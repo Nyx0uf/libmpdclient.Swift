@@ -72,8 +72,21 @@ if ! awk '/^## Unreleased$/ { inside = 1; next } /^## / { inside = 0 } inside &&
 fi
 
 release_date=$(date +%Y-%m-%d)
+release_start=$(/usr/bin/git -C "$release_root" rev-parse HEAD)
+release_done=NO
 release_scratch=$(mktemp -d)
-trap '/bin/rm -rf "$release_scratch"' EXIT
+
+# Removes the scratch files and, unless the release completed, undoes its edits and commit.
+# The working tree was clean at the start, so restoring the two files loses nothing.
+finish_release() {
+	/bin/rm -rf "$release_scratch"
+	if [ "$release_done" = NO ]; then
+		/usr/bin/git -C "$release_root" reset -q --soft "$release_start"
+		/usr/bin/git -C "$release_root" restore --source="$release_start" --staged --worktree -- "$version_file" "$changelog"
+		printf '%s\n' 'error: the release failed; its changes were undone' >&2
+	fi
+}
+trap finish_release EXIT
 
 sed \
 	-e "s/^\([[:space:]]*public static let year = \)[0-9][0-9]*\$/\1$next_year/" \
@@ -92,6 +105,7 @@ awk -v heading="## $next_display ($release_date)" '
 /usr/bin/git -C "$release_root" add "$version_file" "$changelog"
 /usr/bin/git -C "$release_root" commit -q -m "Release libmpdclient.Swift $next_display"
 /usr/bin/git -C "$release_root" tag -a "$next" -m "libmpdclient.Swift $next_display"
+release_done=YES
 
 printf 'Released libmpdclient.Swift %s locally (tag %s). Publish with:\n' "$next_display" "$next"
 printf '  git push && git push origin %s\n' "$next"
