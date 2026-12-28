@@ -116,9 +116,13 @@ public actor MPDConnection {
 	///
 	/// The server stops at the first failing command; its `ACK` reports that command's index.
 	public func executeList(_ commands: [MPDCommand]) async throws -> [MPDResponse] {
-		if commands.count < 2 {
-			return try await commands.asyncMap { try await execute($0) }
+		guard let first = commands.first else {
+			return []
 		}
+		guard commands.count > 1 else {
+			return try await [execute(first)]
+		}
+
 		var text = "command_list_ok_begin\n"
 		for command in commands {
 			text += try command.encoded()
@@ -263,18 +267,5 @@ public actor MPDConnection {
 		} else {
 			waiters.removeFirst().resume()
 		}
-	}
-}
-
-/// Sequential asynchronous helpers.
-extension Array {
-	/// Maps the elements in order with an asynchronous transform.
-	func asyncMap<T>(_ transform: (Element) async throws -> T) async rethrows -> [T] {
-		var results: [T] = []
-		results.reserveCapacity(count)
-		for element in self {
-			try await results.append(transform(element))
-		}
-		return results
 	}
 }

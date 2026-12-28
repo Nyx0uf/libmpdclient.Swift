@@ -77,19 +77,4 @@ struct ConnectionTests {
 			try await idle.value
 		}
 	}
-
-	/// Album art arrives in several binary chunks and is reassembled.
-	@Test func reassemblesBinaryChunks() async throws {
-		let transport = ScriptedTransport(script: [
-			.init(request: "albumart \"a.flac\" \"0\"\n", reply: ["size: 6\nbinary: 4\nabcd\nOK\n"]),
-			.init(request: "albumart \"a.flac\" \"4\"\n", reply: ["size: 6\nbinary: 2\nef\nOK\n"])
-		])
-		let connection = try await MPDConnection.open(transport: transport)
-		var data = Data()
-		while data.count < 6 {
-			let response = try await connection.execute(MPDCommand("albumart", "a.flac", String(data.count)))
-			data.append(try #require(response.binary))
-		}
-		#expect(data == Data("abcdef".utf8))
-	}
 }

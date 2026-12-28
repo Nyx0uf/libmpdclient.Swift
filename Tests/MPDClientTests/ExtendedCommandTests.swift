@@ -4,20 +4,9 @@ import Testing
 
 /// Tests for the queue, database, playlist and connection commands added for protocol completeness.
 struct ExtendedCommandTests {
-	/// Creates a client whose single connection greets with `greeting` and follows `script`, after `binarylimit` unless the server predates it.
-	private func client(
-		_ script: [ScriptedTransport.Step],
-		greeting: String = "OK MPD 0.24.0\n",
-		hasBinaryLimit: Bool = true
-	) -> (MPDClient, ScriptedTransport) {
-		let setup: [ScriptedTransport.Step] = hasBinaryLimit ? [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] : []
-		let transport = ScriptedTransport(greeting: greeting, script: setup + script)
-		return (MPDClient(configuration: MPDClient.Configuration(endpoint: .host("test"))) { _ in transport }, transport)
-	}
-
 	/// Commands newer than the server fail locally, without being sent.
 	@Test func rejectsCommandsNewerThanServer() async throws {
-		let (client, transport) = client([], greeting: "OK MPD 0.22.0\n")
+		let (client, transport) = scriptedClient([], greeting: "OK MPD 0.22.0\n")
 		await #expect(throws: MPDError.unsupportedByServer(
 			command: "playlistlength",
 			minimumVersion: MPDVersion(0, 24),
@@ -35,7 +24,7 @@ struct ExtendedCommandTests {
 	/// Optional arguments are sent from the first MPD version that accepts them, and fail locally before.
 	@Test(arguments: VersionedCommand.all)
 	func checksArgumentVersions(_ command: VersionedCommand) async throws {
-		let (older, olderTransport) = client([], greeting: "OK MPD \(command.previous)\n")
+		let (older, olderTransport) = scriptedClient([], greeting: "OK MPD \(command.previous)\n")
 		let error = await #expect(throws: MPDError.self) {
 			try await command.run(older)
 		}
@@ -47,7 +36,7 @@ struct ExtendedCommandTests {
 		#expect(minimumVersion == command.minimum)
 		#expect(!olderTransport.sent.contains(command.request))
 
-		let (newer, newerTransport) = client(
+		let (newer, newerTransport) = scriptedClient(
 			[.init(request: command.request, reply: [command.reply])],
 			greeting: "OK MPD \(command.minimum)\n",
 			hasBinaryLimit: command.minimum >= MPDVersion(0, 22, 4)
@@ -58,7 +47,7 @@ struct ExtendedCommandTests {
 
 	/// An absolute `addid` position works on every supported server.
 	@Test func addsSongAtAbsolutePositionOnOldServers() async throws {
-		let (client, _) = client(
+		let (client, _) = scriptedClient(
 			[.init(request: "addid \"a\" \"3\"\n", reply: ["Id: 7\nOK\n"])],
 			greeting: "OK MPD 0.21.0\n",
 			hasBinaryLimit: false
@@ -68,7 +57,7 @@ struct ExtendedCommandTests {
 
 	/// Items added together keep their order, whatever the position and however many songs a directory adds.
 	@Test func addsBatchesInOrder() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(
 				request: "command_list_ok_begin\nadd \"b\" \"+0\"\nadd \"a\" \"+0\"\ncommand_list_end\n",
 				reply: ["list_OK\nlist_OK\nOK\n"]
@@ -88,7 +77,7 @@ struct ExtendedCommandTests {
 	@Test func splitsLargeBatches() async throws {
 		let long = String(repeating: "x", count: 400_000)
 		let line = "add \"\(long)\"\n"
-		let (client, transport) = client([
+		let (client, transport) = scriptedClient([
 			.init(request: "command_list_ok_begin\n" + line + line + "command_list_end\n", reply: ["list_OK\nlist_OK\nOK\n"]),
 			.init(request: line, reply: ["OK\n"])
 		])
@@ -107,7 +96,7 @@ struct ExtendedCommandTests {
 
 	/// The queue is fetched in pages until a short page arrives.
 	@Test func pagesTheQueue() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			Self.queuePage(from: 0, version: 1, positions: 0..<2000),
 			Self.queuePage(from: 2000, version: 1, positions: 2000..<2001)
 		])
@@ -118,7 +107,7 @@ struct ExtendedCommandTests {
 	@Test func refetchesQueueChangedBetweenPages() async throws {
 		var shrunk = Self.queuePage(from: 2000, version: 3, positions: 0..<0)
 		shrunk.reply = ["playlist: 3\nstate: stop\nlist_OK\nACK [2@1] {playlistinfo} Bad song index\n"]
-		let (client, transport) = client([
+		let (client, transport) = scriptedClient([
 			Self.queuePage(from: 0, version: 1, positions: 0..<2000),
 			Self.queuePage(from: 2000, version: 2, positions: 2000..<2001),
 			Self.queuePage(from: 0, version: 2, positions: 0..<2000),
@@ -132,7 +121,7 @@ struct ExtendedCommandTests {
 	/// Priorities for many entries are split into commands the server accepts, and an empty list sends nothing.
 	@Test func splitsPriorityTargets() async throws {
 		let first = (0..<40).map { " \"\($0)\"" }.joined()
-		let (client, transport) = client([
+		let (client, transport) = scriptedClient([
 			.init(
 				request: "command_list_ok_begin\nprioid \"5\"\(first)\nprioid \"5\" \"40\"\ncommand_list_end\n",
 				reply: ["list_OK\nlist_OK\nOK\n"]
@@ -164,8 +153,8 @@ struct ExtendedCommandTests {
 				reply: ["list_OK\nlist_OK\nlist_OK\nOK\n"]
 			),
 			.init(
-				request: "command_list_ok_begin\nprotocol \"clear\"\nprotocol \"enable\" \"hide_playlists_in_root\"\ncommand_list_end\n",
-				reply: ["list_OK\nlist_OK\nOK\n"]
+				request: "command_list_ok_begin\nprotocol \"enable\" \"hide_playlists_in_root\"\nprotocol \"clear\"\nprotocol \"enable\" \"hide_playlists_in_root\"\ncommand_list_end\n",
+				reply: ["list_OK\nlist_OK\nlist_OK\nOK\n"]
 			),
 			.init(request: "tagtypes \"all\"\n", reply: ["OK\n"])
 		])
@@ -200,9 +189,56 @@ struct ExtendedCommandTests {
 		#expect(transport.sent.last == "ping\n")
 	}
 
+	/// Configured protocol features the server does not know are left out instead of failing every connection.
+	@Test func leavesOutUnknownConfiguredProtocolFeatures() async throws {
+		let transport = ScriptedTransport(script: [
+			.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"]),
+			.init(
+				request: "command_list_ok_begin\nprotocol \"enable\" \"future\"\nprotocol \"clear\"\nprotocol \"enable\" \"future\"\ncommand_list_end\n",
+				reply: ["ACK [2@0] {protocol} Unknown protocol feature\n"]
+			),
+			.init(request: "protocol \"available\"\n", reply: ["feature: hide_playlists_in_root\nOK\n"]),
+			.init(request: "protocol \"clear\"\n", reply: ["OK\n"]),
+			.init(request: "ping\n", reply: ["OK\n"])
+		])
+		let configuration = MPDClient.Configuration(endpoint: .host("test"), protocolFeatures: [MPDProtocolFeature(rawValue: "future")])
+		let client = MPDClient(configuration: configuration) { _ in transport }
+		try await client.ping()
+		#expect(transport.sent.last == "ping\n")
+	}
+
+	/// Cover art arrives in several binary chunks and is reassembled.
+	@Test func reassemblesAlbumArt() async throws {
+		let (client, _) = scriptedClient([
+			.init(request: "albumart \"a.flac\" \"0\"\n", reply: ["size: 6\nbinary: 4\nabcd\nOK\n"]),
+			.init(request: "albumart \"a.flac\" \"4\"\n", reply: ["size: 6\nbinary: 2\nef\nOK\n"])
+		])
+		#expect(try await client.albumArt(for: "a.flac") == Data("abcdef".utf8))
+	}
+
+	/// Missing cover art is `nil`, whether the server rejects the request or answers without a picture.
+	@Test func returnsNilWithoutCoverArt() async throws {
+		let (client, _) = scriptedClient([
+			.init(request: "albumart \"a.flac\" \"0\"\n", reply: ["ACK [50@0] {albumart} No file exists\n"]),
+			.init(request: "readpicture \"a.flac\" \"0\"\n", reply: ["OK\n"])
+		])
+		#expect(try await client.albumArt(for: "a.flac") == nil)
+		#expect(try await client.embeddedPicture(for: "a.flac") == nil)
+	}
+
+	/// An empty chunk before the announced size is an error instead of an endless loop.
+	@Test func rejectsEmptyCoverArtChunk() async throws {
+		let (client, _) = scriptedClient([
+			.init(request: "readpicture \"a.flac\" \"0\"\n", reply: ["size: 6\ntype: image/png\nbinary: 0\n\nOK\n"])
+		])
+		await #expect(throws: MPDError.malformedResponse("readpicture returned an empty chunk before the end")) {
+			try await client.embeddedPicture(for: "a.flac")
+		}
+	}
+
 	/// Unknown tags are rejected by the first command of the list, before `clear` can disable every tag.
 	@Test func rejectsUnknownTagTypesBeforeClearing() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: Self.tagTypesRequest("DiscSubtitle", "Title"), reply: ["ACK [2@0] {tagtypes} Unknown tag type\n"])
 		])
 		await #expect(throws: MPDError.self) {
@@ -213,7 +249,7 @@ struct ExtendedCommandTests {
 
 	/// The window of a stored playlist search follows the `window` keyword.
 	@Test func searchesPlaylistWindow() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "searchplaylist \"Mix\" \"(base \\\"A\\\")\" \"window\" \"0:2\"\n", reply: ["file: A/1.flac\nOK\n"])
 		])
 		#expect(try await client.searchPlaylist("Mix", .base("A"), window: 0..<2).map(\.uri) == ["A/1.flac"])
@@ -221,7 +257,7 @@ struct ExtendedCommandTests {
 
 	/// A negative absolute time seeks to the start, since the server would read the sign as a relative seek.
 	@Test func clampsNegativeSeekTimes() async throws {
-		let (client, transport) = client([
+		let (client, transport) = scriptedClient([
 			.init(request: "seekcur \"0\"\n", reply: ["OK\n"]),
 			.init(request: "seekcur \"-1.5\"\n", reply: ["OK\n"])
 		])
@@ -232,7 +268,7 @@ struct ExtendedCommandTests {
 
 	/// Playlist loading, saving and range commands use the documented argument order.
 	@Test func sendsPlaylistCommands() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "load \"Mix\" \"0:\" \"+0\"\n", reply: ["OK\n"]),
 			.init(request: "load \"Mix\" \"2:5\"\n", reply: ["OK\n"]),
 			.init(request: "save \"Mix\" \"append\"\n", reply: ["OK\n"]),
@@ -253,7 +289,7 @@ struct ExtendedCommandTests {
 
 	/// Queue queries and edits use the documented argument order.
 	@Test func sendsQueueCommands() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "playlistsearch \"(Artist contains \\\"x\\\")\" \"window\" \"0:5\"\n", reply: ["file: a.flac\nOK\n"]),
 			.init(request: "plchangesposid \"7\"\n", reply: ["cpos: 0\nId: 4\ncpos: 1\nId: 9\nOK\n"]),
 			.init(request: "prio \"255\" \"0:2\" \"5:6\"\n", reply: ["OK\n"]),
@@ -273,7 +309,7 @@ struct ExtendedCommandTests {
 
 	/// Database queries with groups and positions use the documented argument order.
 	@Test func sendsDatabaseCommands() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(
 				request: "list \"Album\" \"group\" \"AlbumArtist\"\n",
 				reply: ["AlbumArtist: A\nAlbum: One\nAlbum: Two\nAlbumArtist: B\nAlbum: Three\nOK\n"]
@@ -297,7 +333,7 @@ struct ExtendedCommandTests {
 
 	/// Decoder plugins collect their suffixes and MIME types.
 	@Test func parsesDecoders() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "decoders\n", reply: ["plugin: flac\nsuffix: flac\nmime_type: audio/flac\nplugin: pcm\nOK\n"])
 		])
 		#expect(try await client.decoders() == [

@@ -4,19 +4,6 @@ import Testing
 
 /// Tests for parsing sticker, mount and neighbor responses.
 struct StickerMountTests {
-	/// Builds a response from protocol text.
-	private func response(_ text: String) throws -> MPDResponse {
-		var parser = MPDResponseParser()
-		parser.append(Data((text + "OK\n").utf8))
-		var response = MPDResponse()
-		while let event = try parser.next() {
-			if case let .pair(pair) = event {
-				response.pairs.append(pair)
-			}
-		}
-		return response
-	}
-
 	/// Sticker values split at the first `=`, so values may contain `=`.
 	@Test func parsesStickerList() throws {
 		let stickers = try MPDStickerParser.stickers(from: response("sticker: rating=5\nsticker: note=a=b\nsticker: empty=\n"))

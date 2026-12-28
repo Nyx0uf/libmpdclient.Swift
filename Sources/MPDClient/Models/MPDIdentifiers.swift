@@ -53,163 +53,168 @@ public struct MPDTag: RawRepresentable, Sendable, Hashable, CustomStringConverti
 		self.rawValue = Self.canonical[rawValue.lowercased()] ?? rawValue
 	}
 
+	/// Creates a known tag from its canonical spelling, without looking it up.
+	private init(canonical name: String) {
+		rawValue = name
+	}
+
 	/// The tag name.
 	public var description: String {
 		rawValue
 	}
 
 	/// The artist name.
-	public static let artist = MPDTag(rawValue: "Artist")
+	public static let artist = MPDTag(canonical: "Artist")
 
 	/// The artist name used for sorting.
-	public static let artistSort = MPDTag(rawValue: "ArtistSort")
+	public static let artistSort = MPDTag(canonical: "ArtistSort")
 
 	/// The album name.
-	public static let album = MPDTag(rawValue: "Album")
+	public static let album = MPDTag(canonical: "Album")
 
 	/// The album name used for sorting.
-	public static let albumSort = MPDTag(rawValue: "AlbumSort")
+	public static let albumSort = MPDTag(canonical: "AlbumSort")
 
 	/// The album artist name.
-	public static let albumArtist = MPDTag(rawValue: "AlbumArtist")
+	public static let albumArtist = MPDTag(canonical: "AlbumArtist")
 
 	/// The album artist name used for sorting.
-	public static let albumArtistSort = MPDTag(rawValue: "AlbumArtistSort")
+	public static let albumArtistSort = MPDTag(canonical: "AlbumArtistSort")
 
 	/// The song title.
-	public static let title = MPDTag(rawValue: "Title")
+	public static let title = MPDTag(canonical: "Title")
 
 	/// The song title used for sorting.
-	public static let titleSort = MPDTag(rawValue: "TitleSort")
+	public static let titleSort = MPDTag(canonical: "TitleSort")
 
 	/// The track number, possibly in `N/TOTAL` form.
-	public static let track = MPDTag(rawValue: "Track")
+	public static let track = MPDTag(canonical: "Track")
 
 	/// The stream or station name.
-	public static let name = MPDTag(rawValue: "Name")
+	public static let name = MPDTag(canonical: "Name")
 
 	/// The genre.
-	public static let genre = MPDTag(rawValue: "Genre")
+	public static let genre = MPDTag(canonical: "Genre")
 
 	/// The mood.
-	public static let mood = MPDTag(rawValue: "Mood")
+	public static let mood = MPDTag(canonical: "Mood")
 
 	/// The release date, usually a year.
-	public static let date = MPDTag(rawValue: "Date")
+	public static let date = MPDTag(canonical: "Date")
 
 	/// The original release date.
-	public static let originalDate = MPDTag(rawValue: "OriginalDate")
+	public static let originalDate = MPDTag(canonical: "OriginalDate")
 
 	/// The composer.
-	public static let composer = MPDTag(rawValue: "Composer")
+	public static let composer = MPDTag(canonical: "Composer")
 
 	/// The composer name used for sorting.
-	public static let composerSort = MPDTag(rawValue: "ComposerSort")
+	public static let composerSort = MPDTag(canonical: "ComposerSort")
 
 	/// The performer.
-	public static let performer = MPDTag(rawValue: "Performer")
+	public static let performer = MPDTag(canonical: "Performer")
 
 	/// The conductor.
-	public static let conductor = MPDTag(rawValue: "Conductor")
+	public static let conductor = MPDTag(canonical: "Conductor")
 
 	/// The work this song belongs to.
-	public static let work = MPDTag(rawValue: "Work")
+	public static let work = MPDTag(canonical: "Work")
 
 	/// The ensemble.
-	public static let ensemble = MPDTag(rawValue: "Ensemble")
+	public static let ensemble = MPDTag(canonical: "Ensemble")
 
 	/// The movement name.
-	public static let movement = MPDTag(rawValue: "Movement")
+	public static let movement = MPDTag(canonical: "Movement")
 
 	/// The movement number.
-	public static let movementNumber = MPDTag(rawValue: "MovementNumber")
+	public static let movementNumber = MPDTag(canonical: "MovementNumber")
 
 	/// Whether players should show the work and movement instead of the title.
-	public static let showMovement = MPDTag(rawValue: "ShowMovement")
+	public static let showMovement = MPDTag(canonical: "ShowMovement")
 
 	/// The recording location.
-	public static let location = MPDTag(rawValue: "Location")
+	public static let location = MPDTag(canonical: "Location")
 
 	/// The content group.
-	public static let grouping = MPDTag(rawValue: "Grouping")
+	public static let grouping = MPDTag(canonical: "Grouping")
 
 	/// A free-form comment.
-	public static let comment = MPDTag(rawValue: "Comment")
+	public static let comment = MPDTag(canonical: "Comment")
 
 	/// The disc number, possibly in `N/TOTAL` form.
-	public static let disc = MPDTag(rawValue: "Disc")
+	public static let disc = MPDTag(canonical: "Disc")
 
 	/// The disc subtitle in a multi-disc album (MPD 0.25 or later).
-	public static let discSubtitle = MPDTag(rawValue: "DiscSubtitle")
+	public static let discSubtitle = MPDTag(canonical: "DiscSubtitle")
 
 	/// The record label.
-	public static let label = MPDTag(rawValue: "Label")
+	public static let label = MPDTag(canonical: "Label")
 
 	/// The MusicBrainz artist identifier.
-	public static let musicBrainzArtistID = MPDTag(rawValue: "MUSICBRAINZ_ARTISTID")
+	public static let musicBrainzArtistID = MPDTag(canonical: "MUSICBRAINZ_ARTISTID")
 
 	/// The MusicBrainz album identifier.
-	public static let musicBrainzAlbumID = MPDTag(rawValue: "MUSICBRAINZ_ALBUMID")
+	public static let musicBrainzAlbumID = MPDTag(canonical: "MUSICBRAINZ_ALBUMID")
 
 	/// The MusicBrainz album artist identifier.
-	public static let musicBrainzAlbumArtistID = MPDTag(rawValue: "MUSICBRAINZ_ALBUMARTISTID")
+	public static let musicBrainzAlbumArtistID = MPDTag(canonical: "MUSICBRAINZ_ALBUMARTISTID")
 
 	/// The MusicBrainz track identifier.
-	public static let musicBrainzTrackID = MPDTag(rawValue: "MUSICBRAINZ_TRACKID")
+	public static let musicBrainzTrackID = MPDTag(canonical: "MUSICBRAINZ_TRACKID")
 
 	/// The MusicBrainz release track identifier.
-	public static let musicBrainzReleaseTrackID = MPDTag(rawValue: "MUSICBRAINZ_RELEASETRACKID")
+	public static let musicBrainzReleaseTrackID = MPDTag(canonical: "MUSICBRAINZ_RELEASETRACKID")
 
 	/// The MusicBrainz release group identifier.
-	public static let musicBrainzReleaseGroupID = MPDTag(rawValue: "MUSICBRAINZ_RELEASEGROUPID")
+	public static let musicBrainzReleaseGroupID = MPDTag(canonical: "MUSICBRAINZ_RELEASEGROUPID")
 
 	/// The MusicBrainz work identifier.
-	public static let musicBrainzWorkID = MPDTag(rawValue: "MUSICBRAINZ_WORKID")
+	public static let musicBrainzWorkID = MPDTag(canonical: "MUSICBRAINZ_WORKID")
 
 	/// The release type as MusicBrainz defines it, such as `album` or `single` (MPD 0.25 or later).
-	public static let releaseType = MPDTag(rawValue: "ReleaseType")
+	public static let releaseType = MPDTag(canonical: "ReleaseType")
 
-	/// Canonical spellings of known tags, keyed by lowercased name.
+	/// Canonical spellings of known tags, keyed by lowercased name. Add every new tag constant here.
 	private static let canonical: [String: String] = Dictionary(
 		uniqueKeysWithValues: [
-			"Artist",
-			"ArtistSort",
-			"Album",
-			"AlbumSort",
-			"AlbumArtist",
-			"AlbumArtistSort",
-			"Title",
-			"TitleSort",
-			"Track",
-			"Name",
-			"Genre",
-			"Mood",
-			"Date",
-			"OriginalDate",
-			"Composer",
-			"ComposerSort",
-			"Performer",
-			"Conductor",
-			"Work",
-			"Ensemble",
-			"Movement",
-			"MovementNumber",
-			"ShowMovement",
-			"Location",
-			"Grouping",
-			"Comment",
-			"Disc",
-			"DiscSubtitle",
-			"Label",
-			"MUSICBRAINZ_ARTISTID",
-			"MUSICBRAINZ_ALBUMID",
-			"MUSICBRAINZ_ALBUMARTISTID",
-			"MUSICBRAINZ_TRACKID",
-			"MUSICBRAINZ_RELEASETRACKID",
-			"MUSICBRAINZ_RELEASEGROUPID",
-			"MUSICBRAINZ_WORKID",
-			"ReleaseType"
-		].map { ($0.lowercased(), $0) }
+			.artist,
+			.artistSort,
+			.album,
+			.albumSort,
+			.albumArtist,
+			.albumArtistSort,
+			.title,
+			.titleSort,
+			.track,
+			.name,
+			.genre,
+			.mood,
+			.date,
+			.originalDate,
+			.composer,
+			.composerSort,
+			.performer,
+			.conductor,
+			.work,
+			.ensemble,
+			.movement,
+			.movementNumber,
+			.showMovement,
+			.location,
+			.grouping,
+			.comment,
+			.disc,
+			.discSubtitle,
+			.label,
+			.musicBrainzArtistID,
+			.musicBrainzAlbumID,
+			.musicBrainzAlbumArtistID,
+			.musicBrainzTrackID,
+			.musicBrainzReleaseTrackID,
+			.musicBrainzReleaseGroupID,
+			.musicBrainzWorkID,
+			.releaseType
+		].map { (tag: MPDTag) in (tag.rawValue.lowercased(), tag.rawValue) }
 	)
 }
 

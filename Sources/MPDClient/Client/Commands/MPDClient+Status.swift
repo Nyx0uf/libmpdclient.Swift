@@ -23,9 +23,4 @@ extension MPDClient {
 	public func clearError() async throws {
 		try await run("clearerror")
 	}
-
-	/// Sends a command whose response carries no data.
-	func run(_ name: String, _ arguments: String...) async throws {
-		_ = try await execute(MPDCommand(name, arguments: arguments))
-	}
 }

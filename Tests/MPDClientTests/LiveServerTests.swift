@@ -99,7 +99,7 @@ struct LiveServerTests {
 		await client.disconnect()
 	}
 
-	/// A local directory can be mounted and unmounted.
+	/// A network storage can be mounted and unmounted.
 	///
 	/// Needs `MPD_TEST_MOUNT_URI`, a network storage URI such as `nfs://server/music` that the server can reach,
 	/// and a server using the `simple` database with a `cache_directory`.

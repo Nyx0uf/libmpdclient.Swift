@@ -40,6 +40,8 @@ public actor MPDClient {
 		public var tagTypes: Set<MPDTag>?
 
 		/// The protocol features to enable after connecting (MPD 0.24 or later), or `nil` for the server defaults.
+		///
+		/// Features the server does not know are left out.
 		public var protocolFeatures: Set<MPDProtocolFeature>?
 
 		/// Creates a configuration.
@@ -198,6 +200,11 @@ public actor MPDClient {
 	@discardableResult
 	public func execute(_ command: MPDCommand) async throws -> MPDResponse {
 		try await withReconnection { try await $0.execute(command) }
+	}
+
+	/// Sends a command whose response carries no data.
+	func run(_ name: String, _ arguments: String...) async throws {
+		_ = try await execute(MPDCommand(name, arguments: arguments))
 	}
 
 	/// Sends commands as one command list on the shared connection, reconnecting like `execute(_:)`.
@@ -390,7 +397,7 @@ public actor MPDClient {
 				try await applyTagTypes(tagTypes, to: connection)
 			}
 			if let features = session.protocolFeatures, connection.serverVersion >= MPDVersion(0, 24) {
-				_ = try await connection.executeList(Self.protocolFeatureCommands(features))
+				try await applyProtocolFeatures(features, to: connection)
 			}
 			return connection
 		} catch {
@@ -411,22 +418,36 @@ public actor MPDClient {
 	}
 
 	/// The commands that restrict song responses to `tags`.
-	///
-	/// The server rejects `enable` as a whole when it does not know one of the tags. Enabling them once before
-	/// `clear` makes the list fail before it changes anything, instead of leaving every tag disabled.
 	static func tagTypeCommands(_ tags: Set<MPDTag>) -> [MPDCommand] {
-		let clear = MPDCommand("tagtypes", "clear")
-		guard !tags.isEmpty else {
+		selectionCommands("tagtypes", tags.map(\.rawValue))
+	}
+
+	/// The `clear` and `enable` subcommands of `command` that select exactly `names`.
+	///
+	/// The server rejects `enable` as a whole when it does not know one of the names. Enabling them once before
+	/// `clear` makes the list fail before it changes anything, instead of leaving everything disabled.
+	private static func selectionCommands(_ command: String, _ names: [String]) -> [MPDCommand] {
+		let clear = MPDCommand(command, "clear")
+		guard !names.isEmpty else {
 			return [clear]
 		}
 
-		let enable = MPDCommand("tagtypes", arguments: ["enable"] + tags.map(\.rawValue).sorted())
+		let enable = MPDCommand(command, arguments: ["enable"] + names.sorted())
 		return [enable, clear, enable]
+	}
+
+	/// Enables exactly `features` on a new connection, leaving out those the server does not know.
+	private static func applyProtocolFeatures(_ features: Set<MPDProtocolFeature>, to connection: MPDConnection) async throws {
+		do {
+			_ = try await connection.executeList(protocolFeatureCommands(features))
+		} catch let MPDError.server(ack) where ack.code == .argument {
+			let known = try await connection.execute(MPDCommand("protocol", "available")).values(for: "feature").map(MPDProtocolFeature.init)
+			_ = try await connection.executeList(protocolFeatureCommands(features.intersection(known)))
+		}
 	}
 
 	/// The commands that enable exactly `features`.
 	static func protocolFeatureCommands(_ features: Set<MPDProtocolFeature>) -> [MPDCommand] {
-		let names = features.map(\.rawValue).sorted()
-		return [MPDCommand("protocol", "clear")] + (names.isEmpty ? [] : [MPDCommand("protocol", arguments: ["enable"] + names)])
+		selectionCommands("protocol", features.map(\.rawValue))
 	}
 }

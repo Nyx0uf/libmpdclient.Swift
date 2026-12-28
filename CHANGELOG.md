@@ -9,6 +9,7 @@
 - `add([uris], at:)` keeps the order when the list contains directories.
 - `killServer()` replaces a connection closed by the idle timeout first, instead of reporting success without sending `kill`.
 - Tags the server does not know no longer make every connection fail when they are in `Configuration.tagTypes`, and no longer disable every tag when passed to `setTagTypes(_:)`.
+- Protocol features the server does not know no longer make every connection fail when they are in `Configuration.protocolFeatures`, and a rejected `setProtocolFeatures(_:)` keeps the previous ones.
 - Dropping an `MPDClient` or `MPDConnection` without closing it closes its network connection.
 - `seek(to:)` with a negative time seeks to the start instead of backwards from the current position.
 - A server whose `max_output_buffer_size` is smaller than `Configuration.binaryChunkSize` keeps its default chunk size instead of failing every connection.

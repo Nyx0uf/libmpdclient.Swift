@@ -95,11 +95,6 @@ final class ScriptedTransport: MPDTransport {
 		}
 	}
 
-	/// Pushes unsolicited server bytes, such as an `idle` reply.
-	func push(_ text: String) {
-		state.withLock { Self.deliver(Data(text.utf8), to: &$0) }
-	}
-
 	/// Closes the transport and wakes any waiting receive with end of stream.
 	func close() {
 		state.withLock { state in

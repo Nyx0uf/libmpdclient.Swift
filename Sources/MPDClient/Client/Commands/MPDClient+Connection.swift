@@ -60,6 +60,8 @@ extension MPDClient {
 	}
 
 	/// Enables exactly `features` (MPD 0.24 or later). The choice is kept for later reconnections.
+	///
+	/// When the server does not know one of the features, it rejects the call and the previous choice stays in effect.
 	public func setProtocolFeatures(_ features: Set<MPDProtocolFeature>) async throws {
 		try await require(MPDVersion(0, 24), for: "protocol")
 		try await executeList(Self.protocolFeatureCommands(features))

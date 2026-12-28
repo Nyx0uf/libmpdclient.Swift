@@ -5,20 +5,9 @@ import Testing
 
 /// Tests that `MPDClient` sends the expected commands, against a scripted server.
 struct ClientCommandTests {
-	/// Creates a client whose single connection follows `script`.
-	private func client(
-		_ script: [ScriptedTransport.Step],
-		partition: String? = nil,
-		greeting: String = "OK MPD 0.24.0\n"
-	) -> (MPDClient, ScriptedTransport) {
-		let transport = ScriptedTransport(greeting: greeting, script: [.init(request: "binarylimit \"1048576\"\n", reply: ["OK\n"])] + script)
-		let configuration = MPDClient.Configuration(endpoint: .host("test"), partition: partition)
-		return (MPDClient(configuration: configuration) { _ in transport }, transport)
-	}
-
 	/// Sticker commands quote their arguments and parse values.
 	@Test func sendsStickerCommands() async throws {
-		let (client, transport) = client([
+		let (client, transport) = scriptedClient([
 			.init(request: "sticker \"get\" \"song\" \"a b.flac\" \"rating\"\n", reply: ["sticker: rating=5\nOK\n"]),
 			.init(request: "sticker \"get\" \"Album\" \"Blue\" \"rating\"\n", reply: ["ACK [50@0] {sticker} no such sticker\n"]),
 			.init(request: "sticker \"dec\" \"song\" \"a b.flac\" \"plays\" \"2\"\n", reply: ["OK\n"]),
@@ -44,7 +33,7 @@ struct ClientCommandTests {
 
 	/// The configured partition is selected right after connecting, and switching updates it.
 	@Test func selectsPartition() async throws {
-		let (client, transport) = client([
+		let (client, transport) = scriptedClient([
 			.init(request: "partition \"zone\"\n", reply: ["OK\n"]),
 			.init(request: "listpartitions\n", reply: ["partition: default\npartition: zone\nOK\n"]),
 			.init(request: "partition \"default\"\n", reply: ["OK\n"])
@@ -57,7 +46,7 @@ struct ClientCommandTests {
 
 	/// A failed switch keeps the previous partition.
 	@Test func keepsPartitionAfterFailedSwitch() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "partition \"nope\"\n", reply: ["ACK [50@0] {partition} partition does not exist\n"])
 		])
 		await #expect(throws: MPDError.self) {
@@ -68,7 +57,7 @@ struct ClientCommandTests {
 
 	/// Mount commands put the path before the URI.
 	@Test func sendsMountCommands() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "mount \"nas\" \"nfs://server/music\"\n", reply: ["OK\n"]),
 			.init(request: "listmounts\n", reply: ["mount: \nstorage: /music\nmount: nas\nstorage: nfs://server/music\nOK\n"]),
 			.init(request: "unmount \"nas\"\n", reply: ["OK\n"])
@@ -108,7 +97,7 @@ struct ClientCommandTests {
 
 	/// Sending a message and fetching a fingerprint use the documented argument order and keys.
 	@Test func sendsMessageAndReadsFingerprint() async throws {
-		let (client, _) = client([
+		let (client, _) = scriptedClient([
 			.init(request: "sendmessage \"chat\" \"hi there\"\n", reply: ["OK\n"]),
 			.init(request: "channels\n", reply: ["channel: chat\nOK\n"]),
 			.init(request: "getfingerprint \"a.flac\"\n", reply: ["chromaprint: AQAAE0mUaEkSRZEGAA\nOK\n"])
@@ -222,7 +211,7 @@ struct ClientCommandTests {
 
 	/// Filters that need a newer server fail before anything is sent.
 	@Test func rejectsFiltersTooNewForServer() async throws {
-		let (client, transport) = client([], greeting: "OK MPD 0.23.5\n")
+		let (client, transport) = scriptedClient([], greeting: "OK MPD 0.23.5\n")
 		await #expect(throws: MPDError.self) {
 			try await client.find(.tag(.artist, .startsWith, "A"))
 		}

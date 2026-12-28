@@ -4,19 +4,6 @@ import Testing
 
 /// Tests for parsing responses into models.
 struct ModelTests {
-	/// Builds a response from protocol text.
-	private func response(_ text: String) throws -> MPDResponse {
-		var parser = MPDResponseParser()
-		parser.append(Data((text + "OK\n").utf8))
-		var response = MPDResponse()
-		while let event = try parser.next() {
-			if case let .pair(pair) = event {
-				response.pairs.append(pair)
-			}
-		}
-		return response
-	}
-
 	/// Status fields map to typed values; a volume of -1 means no mixer.
 	@Test func parsesStatus() throws {
 		let status = try MPDStatus(response: response("""

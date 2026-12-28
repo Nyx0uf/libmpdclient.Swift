@@ -30,13 +30,17 @@ port=6612
 lan_port=6613
 pids=()
 cleanup() {
-	for pid in "${pids[@]}"; do
+	# Bash 3.2 treats an empty array as unset, so expand it only when a server was started.
+	for pid in ${pids[@]+"${pids[@]}"}; do
 		kill "$pid" 2>/dev/null
 	done
 	wait 2>/dev/null
 	/bin/rm -rf "$work" "$socket"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+# Exit on a signal, which runs the cleanup, instead of carrying on without servers.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Sends one command to a server and prints the reply.
 ask() {
